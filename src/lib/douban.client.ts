@@ -1,7 +1,24 @@
 import { DoubanItem, DoubanResult } from './types';
 
-interface DoubanApiResponse {
-  subjects: Array<{
+interface RexxarApiResponse {
+  subject_collection_items?: Array<{
+    id: string;
+    title: string;
+    cover?: {
+      url: string;
+    };
+    pic?: {
+      large: string;
+      normal: string;
+    };
+    rating?: {
+      value: number | null;
+    } | null;
+  }>;
+}
+
+interface NewSearchSubjectsResponse {
+  data?: Array<{
     id: string;
     title: string;
     cover: string;
@@ -9,11 +26,30 @@ interface DoubanApiResponse {
   }>;
 }
 
-interface DoubanClientParams {
+export interface DoubanClientParams {
   type: 'tv' | 'movie';
   tag: string;
   pageSize?: number;
   pageStart?: number;
+  genres?: string;
+  countries?: string;
+  year_range?: string;
+  sort?: string;
+}
+
+function getCollectionId(type: string, tag: string): string {
+  if (type === 'movie') {
+    if (tag === '热门') return 'movie_hot';
+    return 'movie_hot';
+  } else {
+    if (tag === '热门') return 'tv_hot';
+    if (tag === '综艺') return 'tv_variety_show';
+    if (tag === '美剧') return 'tv_american';
+    if (tag === '韩剧') return 'tv_korean';
+    if (tag === '日剧') return 'tv_japanese';
+    if (tag === '日本动画') return 'tv_animation';
+    return 'tv_hot';
+  }
 }
 
 /**
@@ -22,7 +58,16 @@ interface DoubanClientParams {
 export async function fetchDoubanDataClient(
   params: DoubanClientParams
 ): Promise<DoubanResult> {
-  const { type, tag, pageSize = 16, pageStart = 0 } = params;
+  const {
+    type,
+    tag,
+    pageSize = 16,
+    pageStart = 0,
+    genres,
+    countries,
+    year_range,
+    sort = 'U',
+  } = params;
 
   // 验证参数
   if (!['tv', 'movie'].includes(type)) {
@@ -42,24 +87,94 @@ export async function fetchDoubanDataClient(
     return handleTop250Client(pageStart);
   }
 
-  const target = `https://movie.douban.com/j/search_subjects?type=${type}&tag=${tag}&sort=recommend&page_limit=${pageSize}&page_start=${pageStart}`;
+  const hasCustomFilter = Boolean(
+    genres || countries || year_range || (sort && sort !== 'U')
+  );
+
+  if (hasCustomFilter) {
+    const tagParam = type === 'tv' ? '电视剧' : '电影';
+    const queryParams = new URLSearchParams({
+      sort: sort || 'U',
+      range: '0,10',
+      tags: tagParam,
+      start: pageStart.toString(),
+      limit: pageSize.toString(),
+    });
+    if (genres) queryParams.set('genres', genres);
+    if (countries) queryParams.set('countries', countries);
+    if (year_range) queryParams.set('year_range', year_range);
+
+    const target = `https://movie.douban.com/j/new_search_subjects?${queryParams.toString()}`;
+
+    try {
+      const response = await fetchWithTimeout(target, {
+        headers: {
+          Referer: 'https://movie.douban.com/tag/',
+        },
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! Status: ${response.status}`);
+      }
+
+      const data: NewSearchSubjectsResponse = await response.json();
+      const list: DoubanItem[] = (data.data || []).map((item) => ({
+        id: item.id,
+        title: item.title,
+        poster: (item.cover || '').replace(/^http:/, 'https:'),
+        rate: item.rate && item.rate !== '0.0' ? item.rate : '暂无评分',
+      }));
+
+      return {
+        code: 200,
+        message: '获取成功',
+        list: list,
+      };
+    } catch (error) {
+      throw new Error(`获取豆瓣数据失败: ${(error as Error).message}`);
+    }
+  }
+
+  const collectionId = getCollectionId(type, tag);
+  const target = `https://m.douban.com/rexxar/api/v2/subject_collection/${collectionId}/items?start=${pageStart}&count=${pageSize}`;
 
   try {
-    const response = await fetchWithTimeout(target);
+    const response = await fetchWithTimeout(target, {
+      headers: {
+        Referer: 'https://m.douban.com/movie/',
+      },
+    });
 
     if (!response.ok) {
       throw new Error(`HTTP error! Status: ${response.status}`);
     }
 
-    const doubanData: DoubanApiResponse = await response.json();
+    const doubanData: RexxarApiResponse = await response.json();
 
     // 转换数据格式
-    const list: DoubanItem[] = doubanData.subjects.map((item) => ({
-      id: item.id,
-      title: item.title,
-      poster: item.cover,
-      rate: item.rate,
-    }));
+    const list: DoubanItem[] = (doubanData.subject_collection_items || []).map(
+      (item) => {
+        const poster =
+          item.cover?.url || item.pic?.normal || item.pic?.large || '';
+        const processedCover = poster.replace(/^http:/, 'https:');
+
+        let rate = '暂无评分';
+        if (
+          item.rating &&
+          typeof item.rating.value === 'number' &&
+          item.rating.value > 0
+        ) {
+          rate = item.rating.value.toFixed(1);
+        }
+
+        return {
+          id: item.id,
+          title: item.title,
+          poster: processedCover,
+          rate: rate,
+        };
+      }
+    );
 
     return {
       code: 200,
@@ -147,8 +262,8 @@ async function fetchWithTimeout(
     signal: controller.signal,
     headers: {
       'User-Agent':
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
-      Referer: 'https://movie.douban.com/',
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1',
+      Referer: 'https://m.douban.com/movie/',
       Accept: 'application/json, text/plain, */*',
       ...options.headers,
     },
@@ -192,10 +307,30 @@ export async function getDoubanData(
     return fetchDoubanDataClient(params);
   } else {
     // 使用服务端 API（当没有设置代理 URL 时）
-    const { type, tag, pageSize = 16, pageStart = 0 } = params;
-    const response = await fetch(
-      `/api/douban?type=${type}&tag=${tag}&pageSize=${pageSize}&pageStart=${pageStart}`
-    );
+    const {
+      type,
+      tag,
+      pageSize = 16,
+      pageStart = 0,
+      genres,
+      countries,
+      year_range,
+      sort,
+    } = params;
+
+    const queryParams = new URLSearchParams({
+      type,
+      tag,
+      pageSize: pageSize.toString(),
+      pageStart: pageStart.toString(),
+    });
+
+    if (genres) queryParams.set('genres', genres);
+    if (countries) queryParams.set('countries', countries);
+    if (year_range) queryParams.set('year_range', year_range);
+    if (sort) queryParams.set('sort', sort);
+
+    const response = await fetch(`/api/douban?${queryParams.toString()}`);
 
     if (!response.ok) {
       throw new Error('获取豆瓣数据失败');

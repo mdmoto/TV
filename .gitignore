@@ -39,3 +39,8 @@ next-env.d.ts
 # next-sitemap
 sitemap.xml
 sitemap-*.xml
+
+# pwa
+public/sw.js
+public/workbox-*.js
+

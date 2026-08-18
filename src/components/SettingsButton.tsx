@@ -166,7 +166,9 @@ export const SettingsButton: React.FC = () => {
                   weserv.nl (推荐)
                 </button>
                 <button
-                  onClick={() => handleImageProxyUrlChange('https://i0.wp.com/')}
+                  onClick={() =>
+                    handleImageProxyUrlChange('https://i0.wp.com/')
+                  }
                   className='text-[10px] px-2 py-0.5 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded hover:border-blue-500 transition-colors'
                 >
                   i0.wp.com
