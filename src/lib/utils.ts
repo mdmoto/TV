@@ -29,11 +29,9 @@ export function processImageUrl(originalUrl: string): string {
     return `${proxyUrl}${encodeURIComponent(cleanUrl)}`;
   }
 
-  // 3. 针对豆瓣图片的硬核修复 (默认采用全球最稳的 weserv.nl 代理)
-  // 豆瓣域名包：doubanio.com (图床), douban.com (数据)
+  // 3. 针对豆瓣图片防盗链，采用内部 /api/image-proxy 代理绕过防盗链
   if (cleanUrl.includes('doubanio.com') || cleanUrl.includes('douban.com')) {
-    // 使用 weserv.nl 代理，强制压缩并绕过防盗链
-    return `https://images.weserv.nl/?url=${encodeURIComponent(cleanUrl)}&we=1`;
+    return `/api/image-proxy?url=${encodeURIComponent(cleanUrl)}`;
   }
 
   return cleanUrl;

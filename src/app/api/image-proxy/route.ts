@@ -42,8 +42,9 @@ export async function GET(request: Request) {
       headers.set('Content-Type', contentType);
     }
 
-    // 设置缓存头（可选）
+    // 设置缓存头与跨域头
     headers.set('Cache-Control', 'public, max-age=15720000'); // 缓存半年
+    headers.set('Access-Control-Allow-Origin', '*');
 
     // 直接返回图片流
     return new Response(imageResponse.body, {
