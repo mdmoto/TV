@@ -14,7 +14,7 @@ import {
   subscribeToDataUpdates,
 } from '@/lib/db.client';
 import { getDoubanData } from '@/lib/douban.client';
-import { fetchImdbRatingsClient } from '@/lib/imdb';
+import { applyImdbRatings, fetchImdbRatingsClient } from '@/lib/imdb.client';
 import { DoubanItem } from '@/lib/types';
 
 import CapsuleSwitch from '@/components/CapsuleSwitch';
@@ -65,47 +65,38 @@ function HomeClient() {
         setLoading(true);
 
         // 并行获取热门电影和热门剧集
-        const [moviesData, tvShowsData] = await Promise.all([
+        const [moviesResult, tvShowsResult] = await Promise.allSettled([
           getDoubanData({ type: 'movie', tag: '热门' }),
           getDoubanData({ type: 'tv', tag: '热门' }),
         ]);
 
-        if (moviesData.code === 200) {
+        if (
+          moviesResult.status === 'fulfilled' &&
+          moviesResult.value.code === 200
+        ) {
+          const moviesData = moviesResult.value;
           setHotMovies(moviesData.list);
-          fetchImdbRatingsClient(moviesData.list).then((ratings) => {
-            if (!ratings || Object.keys(ratings).length === 0) return;
-            setHotMovies((curr) =>
-              curr.map((item) => {
-                const info = ratings[item.title] || ratings[`${item.title}_`];
-                return info && info.imdbRating && info.imdbRating !== '暂无评分'
-                  ? {
-                      ...item,
-                      imdb_rate: info.imdbRating,
-                      imdb_id: info.imdbID,
-                    }
-                  : item;
-              })
-            );
+          fetchImdbRatingsClient(moviesData.list, (ratings) => {
+            setHotMovies((current) => applyImdbRatings(current, ratings));
           });
         }
 
-        if (tvShowsData.code === 200) {
+        if (
+          tvShowsResult.status === 'fulfilled' &&
+          tvShowsResult.value.code === 200
+        ) {
+          const tvShowsData = tvShowsResult.value;
           setHotTvShows(tvShowsData.list);
-          fetchImdbRatingsClient(tvShowsData.list).then((ratings) => {
-            if (!ratings || Object.keys(ratings).length === 0) return;
-            setHotTvShows((curr) =>
-              curr.map((item) => {
-                const info = ratings[item.title] || ratings[`${item.title}_`];
-                return info && info.imdbRating && info.imdbRating !== '暂无评分'
-                  ? {
-                      ...item,
-                      imdb_rate: info.imdbRating,
-                      imdb_id: info.imdbID,
-                    }
-                  : item;
-              })
-            );
+          fetchImdbRatingsClient(tvShowsData.list, (ratings) => {
+            setHotTvShows((current) => applyImdbRatings(current, ratings));
           });
+        }
+
+        if (
+          moviesResult.status === 'rejected' &&
+          tvShowsResult.status === 'rejected'
+        ) {
+          throw new Error('热门电影和剧集均加载失败');
         }
       } catch (error) {
         console.error('获取豆瓣数据失败:', error);

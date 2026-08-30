@@ -17,6 +17,8 @@ interface RexxarApiResponse {
     rating?: {
       value: number | null;
     } | null;
+    year?: string;
+    original_title?: string;
   }>;
 }
 
@@ -73,8 +75,10 @@ async function fetchRexxarData(
     return {
       id: item.id,
       title: item.title,
+      original_title: item.original_title || undefined,
       poster: processedCover,
       rate: rate,
+      year: item.year || undefined,
     };
   });
 }

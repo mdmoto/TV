@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 
-import { getImdbRating } from '@/lib/imdb';
+import { getImdbRating, ImdbRatingResult } from '@/lib/imdb';
 
 export const runtime = 'edge';
 
@@ -23,7 +23,10 @@ export async function GET(request: Request) {
       },
       {
         headers: {
-          'Cache-Control': 'public, max-age=86400', // 24小时浏览器与CDN缓存
+          'Cache-Control':
+            result.imdbRating === '暂无评分'
+              ? 'no-store'
+              : 'public, max-age=86400',
         },
       }
     );
@@ -39,35 +42,37 @@ export async function GET(request: Request) {
   }
 }
 
-// 支持 POST /api/imdb 批量查询，分批并发防止堵塞
+interface ImdbRequestItem {
+  title?: string;
+  original_title?: string;
+  year?: string;
+}
+
+// 支持 POST /api/imdb 批量查询。客户端会分成小批，批内并发以缩短等待时间。
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const items: Array<{ title: string; year?: string }> = body.items || [];
+    const items: ImdbRequestItem[] = body.items || [];
 
     if (!Array.isArray(items) || items.length === 0) {
       return NextResponse.json({ code: 200, ratings: {} });
     }
 
-    // 限制单次最多查询 50 条
-    const limitedItems = items.slice(0, 50);
+    const limitedItems = items.slice(0, 10);
+    const results: Record<string, ImdbRatingResult> = {};
 
-    // 控制并发度（每次最多并发 6 个请求）
-    const results: Record<string, { imdbRating: string; imdbID?: string }> = {};
-    const chunkSize = 6;
+    await Promise.allSettled(
+      limitedItems.map(async (item) => {
+        const displayTitle = item.title?.trim();
+        if (!displayTitle || displayTitle.length > 200) return;
 
-    for (let i = 0; i < limitedItems.length; i += chunkSize) {
-      const chunk = limitedItems.slice(i, i + chunkSize);
-      await Promise.allSettled(
-        chunk.map(async (item) => {
-          if (!item.title) return;
-          const key = `${item.title}_${item.year || ''}`.toLowerCase();
-          const info = await getImdbRating(item.title, item.year);
-          results[key] = info;
-          results[item.title] = info;
-        })
-      );
-    }
+        const searchTitle = item.original_title?.trim() || displayTitle;
+        const info = await getImdbRating(searchTitle, item.year);
+        const key = `${displayTitle}_${item.year || ''}`.toLowerCase();
+        results[key] = info;
+        results[displayTitle] = info;
+      })
+    );
 
     return NextResponse.json(
       {
@@ -75,9 +80,7 @@ export async function POST(request: Request) {
         ratings: results,
       },
       {
-        headers: {
-          'Cache-Control': 'public, max-age=86400',
-        },
+        headers: { 'Cache-Control': 'no-store' },
       }
     );
   } catch (err) {

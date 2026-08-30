@@ -5,7 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 
 import { getDoubanData } from '@/lib/douban.client';
-import { fetchImdbRatingsClient } from '@/lib/imdb';
+import { applyImdbRatings, fetchImdbRatingsClient } from '@/lib/imdb.client';
 import { DoubanItem } from '@/lib/types';
 
 import DoubanCardSkeleton from '@/components/DoubanCardSkeleton';
@@ -143,20 +143,9 @@ function DoubanPageClient() {
           setHasMore(rawList.length === 25);
 
           // 客户端后台静默补充 IMDb 评分，不阻断主列表渲染
-          fetchImdbRatingsClient(rawList).then((ratings) => {
-            if (!ratings || Object.keys(ratings).length === 0) return;
+          fetchImdbRatingsClient(rawList, (ratings) => {
             setDoubanData((current) => {
-              const updated = current.map((item) => {
-                const info = ratings[item.title] || ratings[`${item.title}_`];
-                if (info && info.imdbRating && info.imdbRating !== '暂无评分') {
-                  return {
-                    ...item,
-                    imdb_rate: info.imdbRating,
-                    imdb_id: info.imdbID,
-                  };
-                }
-                return item;
-              });
+              const updated = applyImdbRatings(current, ratings);
 
               if (selectedSort === 'S_IMDB') {
                 return [...updated].sort((a, b) => {

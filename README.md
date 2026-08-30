@@ -190,6 +190,8 @@ networks:
 | REDIS_URL                   | redis 连接 url，若 NEXT_PUBLIC_STORAGE_TYPE 为 redis 则必填 | 连接 url                                                | 空                                                                                                                         |
 | NEXT_PUBLIC_ENABLE_REGISTER | 是否开放注册，仅在 redis 部署时生效                         | true / false                                            | false                                                                                                                      |
 | NEXT_PUBLIC_SEARCH_MAX_PAGE | 搜索接口可拉取的最大页数                                    | 1-50                                                    | 5                                                                                                                          |
+| OMDB_API_KEY                | IMDb 评分查询使用的 OMDb API Key（推荐生产环境配置）        | OMDb API Key                                            | trilogy（官方示例 Key）                                                                                                    |
+| OMDB_API_KEYS               | 多个 OMDb API Key，使用英文逗号分隔；会与单 Key 合并轮询    | 逗号分隔的 Key 列表                                     | 空                                                                                                                         |
 
 ## 配置说明
 

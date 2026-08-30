@@ -14,6 +14,8 @@ interface RexxarApiResponse {
     rating?: {
       value: number | null;
     } | null;
+    year?: string;
+    original_title?: string;
   }>;
 }
 
@@ -170,8 +172,10 @@ export async function fetchDoubanDataClient(
         return {
           id: item.id,
           title: item.title,
+          original_title: item.original_title || undefined,
           poster: processedCover,
           rate: rate,
+          year: item.year || undefined,
         };
       }
     );

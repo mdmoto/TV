@@ -1,28 +1,53 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-interface ImdbInfo {
+export interface ImdbRatingResult {
   imdbRating: string;
   imdbID?: string;
+}
+
+interface CachedImdbInfo extends ImdbRatingResult {
   timestamp: number;
 }
 
-// 内存缓存（TTL 24小时）
-const ratingCache = new Map<string, ImdbInfo>();
-const CACHE_TTL = 24 * 60 * 60 * 1000;
+interface ImdbSuggestion {
+  id?: string;
+  l?: string;
+  q?: string;
+  y?: number;
+}
 
-// OMDb 免费公开 API 密钥池（轮询保障稳定性）
-const OMDB_KEYS = ['trilogy', 'b78864ec', '2b694b79', '9405d4b8'];
+const ratingCache = new Map<string, CachedImdbInfo>();
+const POSITIVE_CACHE_TTL = 24 * 60 * 60 * 1000;
+// 网络抖动也会落入“暂无评分”，不能像真实评分一样缓存一整天。
+const NEGATIVE_CACHE_TTL = 5 * 60 * 1000;
+const REQUEST_TIMEOUT = 4500;
+
+// trilogy 是 OMDb 官方示例 Key。生产环境建议通过环境变量提供自己的 Key。
+const DEFAULT_OMDB_KEYS = ['trilogy'];
 let currentKeyIndex = 0;
 
+function getOmdbKeys(): string[] {
+  const configuredKeys = [
+    process.env.OMDB_API_KEY || '',
+    ...(process.env.OMDB_API_KEYS || '').split(','),
+  ]
+    .map((key) => key.trim())
+    .filter(Boolean);
+
+  return Array.from(new Set([...configuredKeys, ...DEFAULT_OMDB_KEYS]));
+}
+
 function getOmdbKey(): string {
-  const key = OMDB_KEYS[currentKeyIndex % OMDB_KEYS.length];
-  currentKeyIndex++;
+  const keys = getOmdbKeys();
+  const key = keys[currentKeyIndex % keys.length];
+  currentKeyIndex += 1;
   return key;
 }
 
-/**
- * 清理影视标题（去除季数、后缀等便于英文或拼音检索）
- */
+function getCacheKey(title: string, year?: string): string {
+  return `${title.trim()}_${year || ''}`.toLowerCase();
+}
+
 function cleanTitleForSearch(title: string): string {
   return title
     .replace(/第[一二三四五六七八九十\d]+[季部篇]/g, '')
@@ -31,126 +56,143 @@ function cleanTitleForSearch(title: string): string {
     .trim();
 }
 
+function isValidRating(value: unknown): value is string {
+  if (typeof value !== 'string' || value === 'N/A') return false;
+  const rating = Number.parseFloat(value);
+  return Number.isFinite(rating) && rating > 0 && rating <= 10;
+}
+
+async function fetchJson(url: string): Promise<any | null> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT);
+
+  try {
+    const response = await fetch(url, {
+      signal: controller.signal,
+      headers: { Accept: 'application/json' },
+    });
+    if (!response.ok) return null;
+    return await response.json();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+async function fetchFromOmdb(
+  params: { title: string; year?: string } | { imdbID: string }
+): Promise<ImdbRatingResult | null> {
+  const apiKey = getOmdbKey();
+  const query =
+    'imdbID' in params
+      ? `i=${encodeURIComponent(params.imdbID)}`
+      : `t=${encodeURIComponent(params.title)}${
+          params.year ? `&y=${encodeURIComponent(params.year)}` : ''
+        }`;
+  const data = await fetchJson(
+    `https://www.omdbapi.com/?${query}&apikey=${encodeURIComponent(apiKey)}`
+  );
+
+  if (data?.Response === 'True' && isValidRating(data.imdbRating)) {
+    return { imdbRating: data.imdbRating, imdbID: data.imdbID };
+  }
+  return null;
+}
+
+function pickSuggestion(
+  suggestions: ImdbSuggestion[],
+  year?: string
+): ImdbSuggestion | undefined {
+  const candidates = suggestions.filter(
+    (item) => item.id?.startsWith('tt') && item.l
+  );
+  const targetYear = Number.parseInt(year || '', 10);
+
+  if (Number.isFinite(targetYear)) {
+    const yearMatch = candidates.find(
+      (item) => item.y && Math.abs(item.y - targetYear) <= 1
+    );
+    if (yearMatch) return yearMatch;
+  }
+
+  return candidates[0];
+}
+
+async function findImdbSuggestion(
+  title: string,
+  year?: string
+): Promise<ImdbSuggestion | undefined> {
+  const data = await fetchJson(
+    `https://v3.sg.media-imdb.com/suggestion/x/${encodeURIComponent(
+      title.toLowerCase()
+    )}.json`
+  );
+  return pickSuggestion(data?.d || [], year);
+}
+
+async function fetchFromCinemeta(
+  imdbID: string,
+  suggestionType?: string
+): Promise<ImdbRatingResult | null> {
+  const isSeries = /tv|series/i.test(suggestionType || '');
+  const mediaTypes = isSeries ? ['series', 'movie'] : ['movie', 'series'];
+
+  for (const mediaType of mediaTypes) {
+    const data = await fetchJson(
+      `https://v3-cinemeta.strem.io/meta/${mediaType}/${encodeURIComponent(
+        imdbID
+      )}.json`
+    );
+    if (isValidRating(data?.meta?.imdbRating)) {
+      return { imdbRating: data.meta.imdbRating, imdbID };
+    }
+  }
+  return null;
+}
+
 /**
- * 单个获取影视的 IMDb 评分（服务端执行）
+ * 服务端获取单个影视的 IMDb 评分。
+ * 中文标题优先使用 IMDb Suggestion 找 ID，英文标题优先用 OMDb 精确匹配。
  */
 export async function getImdbRating(
   title: string,
   year?: string
-): Promise<{ imdbRating: string; imdbID?: string }> {
-  if (!title) return { imdbRating: '暂无评分' };
+): Promise<ImdbRatingResult> {
+  const normalizedTitle = title?.trim();
+  if (!normalizedTitle) return { imdbRating: '暂无评分' };
 
-  const cacheKey = `${title}_${year || ''}`.toLowerCase();
+  const cacheKey = getCacheKey(normalizedTitle, year);
   const cached = ratingCache.get(cacheKey);
-  if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
+  const cacheTtl =
+    cached?.imdbRating === '暂无评分' ? NEGATIVE_CACHE_TTL : POSITIVE_CACHE_TTL;
+  if (cached && Date.now() - cached.timestamp < cacheTtl) {
     return { imdbRating: cached.imdbRating, imdbID: cached.imdbID };
   }
 
-  const cleanedTitle = cleanTitleForSearch(title);
+  const cleanedTitle = cleanTitleForSearch(normalizedTitle) || normalizedTitle;
+  const containsChinese = /[\u3400-\u9fff]/.test(cleanedTitle);
+  let result: ImdbRatingResult | null = null;
 
-  try {
-    // 策略 1: 直接通过 OMDb 按标题查询（极速 1.5s 超时）
-    const apiKey = getOmdbKey();
-    const omdbUrl = `http://www.omdbapi.com/?t=${encodeURIComponent(
-      cleanedTitle
-    )}${year ? `&y=${year}` : ''}&apikey=${apiKey}`;
+  if (!containsChinese) {
+    result = await fetchFromOmdb({ title: cleanedTitle, year });
+  }
 
-    const controller1 = new AbortController();
-    const t1 = setTimeout(() => controller1.abort(), 1800);
-
-    const res = await fetch(omdbUrl, { signal: controller1.signal });
-    clearTimeout(t1);
-
-    if (res.ok) {
-      const data = await res.json();
-      if (
-        data.Response === 'True' &&
-        data.imdbRating &&
-        data.imdbRating !== 'N/A'
-      ) {
-        const result = { imdbRating: data.imdbRating, imdbID: data.imdbID };
-        ratingCache.set(cacheKey, { ...result, timestamp: Date.now() });
-        return result;
-      }
+  if (!result) {
+    const suggestion = await findImdbSuggestion(cleanedTitle, year);
+    if (suggestion?.id) {
+      result =
+        (await fetchFromOmdb({ imdbID: suggestion.id })) ||
+        (await fetchFromCinemeta(suggestion.id, suggestion.q));
     }
-  } catch {
-    // 继续策略 2
   }
 
-  try {
-    // 策略 2: 通过 IMDb 官方 Suggestion 接口匹配 tt... ID
-    const suggestUrl = `https://v3.sg.media-imdb.com/suggestion/x/${encodeURIComponent(
-      cleanedTitle.toLowerCase()
-    )}.json`;
-
-    const controller2 = new AbortController();
-    const t2 = setTimeout(() => controller2.abort(), 1800);
-
-    const sRes = await fetch(suggestUrl, { signal: controller2.signal });
-    clearTimeout(t2);
-
-    if (sRes.ok) {
-      const sData = await sRes.json();
-      const first = (sData.d || []).find(
-        (item: any) => item.id && item.id.startsWith('tt')
-      );
-
-      if (first && first.id) {
-        const apiKey = getOmdbKey();
-        const oUrl = `http://www.omdbapi.com/?i=${first.id}&apikey=${apiKey}`;
-        const controller3 = new AbortController();
-        const t3 = setTimeout(() => controller3.abort(), 1800);
-
-        const oRes = await fetch(oUrl, { signal: controller3.signal });
-        clearTimeout(t3);
-
-        if (oRes.ok) {
-          const oData = await oRes.json();
-          if (
-            oData.Response === 'True' &&
-            oData.imdbRating &&
-            oData.imdbRating !== 'N/A'
-          ) {
-            const result = {
-              imdbRating: oData.imdbRating,
-              imdbID: first.id,
-            };
-            ratingCache.set(cacheKey, { ...result, timestamp: Date.now() });
-            return result;
-          }
-        }
-      }
-    }
-  } catch {
-    // 兜底返回
+  // 部分中文标题无法通过 Suggestion 命中，再尝试一次标题查询。
+  if (!result && containsChinese) {
+    result = await fetchFromOmdb({ title: cleanedTitle, year });
   }
 
-  const fallback = { imdbRating: '暂无评分' };
-  ratingCache.set(cacheKey, { ...fallback, timestamp: Date.now() });
-  return fallback;
-}
-
-/**
- * 客户端异步批量获取 IMDb 评分（非阻塞）
- */
-export async function fetchImdbRatingsClient(
-  items: Array<{ title: string; year?: string }>
-): Promise<Record<string, { imdbRating: string; imdbID?: string }>> {
-  if (typeof window === 'undefined' || !items || items.length === 0) return {};
-
-  try {
-    const res = await fetch('/api/imdb', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ items }),
-    });
-
-    if (!res.ok) return {};
-    const data = await res.json();
-    return data.ratings || {};
-  } catch {
-    return {};
-  }
+  const finalResult = result || { imdbRating: '暂无评分' };
+  ratingCache.set(cacheKey, { ...finalResult, timestamp: Date.now() });
+  return finalResult;
 }

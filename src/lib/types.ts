@@ -87,8 +87,10 @@ export interface SearchResult {
 export interface DoubanItem {
   id: string;
   title: string;
+  original_title?: string;
   poster: string;
   rate: string;
+  year?: string;
   imdb_rate?: string;
   imdb_id?: string;
 }
