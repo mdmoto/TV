@@ -32,7 +32,7 @@ function cleanTitleForSearch(title: string): string {
 }
 
 /**
- * 单个获取影视的 IMDb 评分
+ * 单个获取影视的 IMDb 评分（服务端执行）
  */
 export async function getImdbRating(
   title: string,
@@ -49,14 +49,14 @@ export async function getImdbRating(
   const cleanedTitle = cleanTitleForSearch(title);
 
   try {
-    // 策略 1: 直接通过 OMDb 按标题查询
+    // 策略 1: 直接通过 OMDb 按标题查询（极速 1.5s 超时）
     const apiKey = getOmdbKey();
     const omdbUrl = `http://www.omdbapi.com/?t=${encodeURIComponent(
       cleanedTitle
     )}${year ? `&y=${year}` : ''}&apikey=${apiKey}`;
 
     const controller1 = new AbortController();
-    const t1 = setTimeout(() => controller1.abort(), 3500);
+    const t1 = setTimeout(() => controller1.abort(), 1800);
 
     const res = await fetch(omdbUrl, { signal: controller1.signal });
     clearTimeout(t1);
@@ -84,7 +84,7 @@ export async function getImdbRating(
     )}.json`;
 
     const controller2 = new AbortController();
-    const t2 = setTimeout(() => controller2.abort(), 3500);
+    const t2 = setTimeout(() => controller2.abort(), 1800);
 
     const sRes = await fetch(suggestUrl, { signal: controller2.signal });
     clearTimeout(t2);
@@ -99,7 +99,7 @@ export async function getImdbRating(
         const apiKey = getOmdbKey();
         const oUrl = `http://www.omdbapi.com/?i=${first.id}&apikey=${apiKey}`;
         const controller3 = new AbortController();
-        const t3 = setTimeout(() => controller3.abort(), 3500);
+        const t3 = setTimeout(() => controller3.abort(), 1800);
 
         const oRes = await fetch(oUrl, { signal: controller3.signal });
         clearTimeout(t3);
@@ -131,35 +131,26 @@ export async function getImdbRating(
 }
 
 /**
- * 批量为影视列表注入 IMDb 评分（并发请求并限制超时）
+ * 客户端异步批量获取 IMDb 评分（非阻塞）
  */
-export async function enrichWithImdbRatings<
-  T extends {
-    title: string;
-    year?: string;
-    imdb_rate?: string;
-    imdb_id?: string;
-  }
->(items: T[]): Promise<T[]> {
-  if (!items || items.length === 0) return items;
+export async function fetchImdbRatingsClient(
+  items: Array<{ title: string; year?: string }>
+): Promise<Record<string, { imdbRating: string; imdbID?: string }>> {
+  if (typeof window === 'undefined' || !items || items.length === 0) return {};
 
   try {
-    const promises = items.map(async (item) => {
-      // 若已有有效 imdb_rate 则不重复请求
-      if (item.imdb_rate && item.imdb_rate !== '暂无评分') {
-        return item;
-      }
-
-      const ratingResult = await getImdbRating(item.title, item.year);
-      return {
-        ...item,
-        imdb_rate: ratingResult.imdbRating,
-        imdb_id: ratingResult.imdbID,
-      };
+    const res = await fetch('/api/imdb', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ items }),
     });
 
-    return await Promise.all(promises);
+    if (!res.ok) return {};
+    const data = await res.json();
+    return data.ratings || {};
   } catch {
-    return items;
+    return {};
   }
 }

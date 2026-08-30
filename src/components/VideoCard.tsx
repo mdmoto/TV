@@ -57,6 +57,7 @@ export default function VideoCard({
   const router = useRouter();
   const [favorited, setFavorited] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [imgError, setImgError] = useState(false);
 
   const isAggregate = from === 'search' && !!items?.length;
 
@@ -264,14 +265,26 @@ export default function VideoCard({
         {/* 骨架屏 */}
         {!isLoading && <ImagePlaceholder aspectRatio='aspect-[2/3]' />}
         {/* 图片 */}
-        <Image
-          src={processImageUrl(actualPoster)}
-          alt={actualTitle}
-          fill
-          className='object-cover'
-          referrerPolicy='no-referrer'
-          onLoadingComplete={() => setIsLoading(true)}
-        />
+        {actualPoster && !imgError ? (
+          <Image
+            src={processImageUrl(actualPoster)}
+            alt={actualTitle}
+            fill
+            className={`object-cover transition-opacity duration-300 ${
+              isLoading ? 'opacity-100' : 'opacity-0'
+            }`}
+            referrerPolicy='no-referrer'
+            onLoadingComplete={() => setIsLoading(true)}
+            onError={() => {
+              setIsLoading(true);
+              setImgError(true);
+            }}
+          />
+        ) : (
+          <div className='absolute inset-0 flex items-center justify-center bg-gray-200 dark:bg-gray-800 text-gray-400 text-xs text-center p-2'>
+            <span>{actualTitle}</span>
+          </div>
+        )}
 
         {/* 悬浮遮罩 */}
         <div className='absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent opacity-0 transition-opacity duration-300 ease-in-out group-hover:opacity-100' />

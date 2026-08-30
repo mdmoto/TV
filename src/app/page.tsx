@@ -14,6 +14,7 @@ import {
   subscribeToDataUpdates,
 } from '@/lib/db.client';
 import { getDoubanData } from '@/lib/douban.client';
+import { fetchImdbRatingsClient } from '@/lib/imdb';
 import { DoubanItem } from '@/lib/types';
 
 import CapsuleSwitch from '@/components/CapsuleSwitch';
@@ -71,10 +72,40 @@ function HomeClient() {
 
         if (moviesData.code === 200) {
           setHotMovies(moviesData.list);
+          fetchImdbRatingsClient(moviesData.list).then((ratings) => {
+            if (!ratings || Object.keys(ratings).length === 0) return;
+            setHotMovies((curr) =>
+              curr.map((item) => {
+                const info = ratings[item.title] || ratings[`${item.title}_`];
+                return info && info.imdbRating && info.imdbRating !== '暂无评分'
+                  ? {
+                      ...item,
+                      imdb_rate: info.imdbRating,
+                      imdb_id: info.imdbID,
+                    }
+                  : item;
+              })
+            );
+          });
         }
 
         if (tvShowsData.code === 200) {
           setHotTvShows(tvShowsData.list);
+          fetchImdbRatingsClient(tvShowsData.list).then((ratings) => {
+            if (!ratings || Object.keys(ratings).length === 0) return;
+            setHotTvShows((curr) =>
+              curr.map((item) => {
+                const info = ratings[item.title] || ratings[`${item.title}_`];
+                return info && info.imdbRating && info.imdbRating !== '暂无评分'
+                  ? {
+                      ...item,
+                      imdb_rate: info.imdbRating,
+                      imdb_id: info.imdbID,
+                    }
+                  : item;
+              })
+            );
+          });
         }
       } catch (error) {
         console.error('获取豆瓣数据失败:', error);

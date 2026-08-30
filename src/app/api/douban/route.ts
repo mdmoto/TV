@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server';
 
 import { getCacheTime } from '@/lib/config';
-import { enrichWithImdbRatings } from '@/lib/imdb';
 import { DoubanItem, DoubanResult } from '@/lib/types';
 
 interface RexxarApiResponse {
@@ -256,26 +255,6 @@ export async function GET(request: Request) {
       { error: '获取豆瓣数据失败', details: fetchError.message },
       { status: 500 }
     );
-  }
-
-  // 批量注入 IMDb 评分
-  if (list.length > 0) {
-    list = await enrichWithImdbRatings(list);
-
-    // 如果指定了按 IMDb 评分排序，则重新对结果进行降序排序
-    if (isImdbSort) {
-      list.sort((a, b) => {
-        const scoreA =
-          a.imdb_rate && a.imdb_rate !== '暂无评分'
-            ? parseFloat(a.imdb_rate)
-            : 0;
-        const scoreB =
-          b.imdb_rate && b.imdb_rate !== '暂无评分'
-            ? parseFloat(b.imdb_rate)
-            : 0;
-        return scoreB - scoreA;
-      });
-    }
   }
 
   const response: DoubanResult = {
