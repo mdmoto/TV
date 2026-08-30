@@ -79,6 +79,8 @@ export interface SearchResult {
   desc?: string;
   type_name?: string;
   douban_id?: number;
+  imdb_rate?: string;
+  imdb_id?: string;
 }
 
 // 豆瓣数据结构
@@ -87,6 +89,8 @@ export interface DoubanItem {
   title: string;
   poster: string;
   rate: string;
+  imdb_rate?: string;
+  imdb_id?: string;
 }
 
 export interface DoubanResult {

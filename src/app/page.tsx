@@ -242,6 +242,7 @@ function HomeClient() {
                             poster={movie.poster}
                             douban_id={movie.id}
                             rate={movie.rate}
+                            imdb_rate={movie.imdb_rate}
                           />
                         </div>
                       ))}
@@ -288,6 +289,7 @@ function HomeClient() {
                             poster={show.poster}
                             douban_id={show.id}
                             rate={show.rate}
+                            imdb_rate={show.imdb_rate}
                           />
                         </div>
                       ))}

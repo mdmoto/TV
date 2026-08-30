@@ -32,6 +32,7 @@ interface VideoCardProps {
   douban_id?: string;
   onDelete?: () => void;
   rate?: string;
+  imdb_rate?: string;
   items?: SearchResult[];
 }
 
@@ -50,6 +51,7 @@ export default function VideoCard({
   douban_id,
   onDelete,
   rate,
+  imdb_rate,
   items,
 }: VideoCardProps) {
   const router = useRouter();
@@ -309,32 +311,47 @@ export default function VideoCard({
           </div>
         )}
 
-        {/* 徽章 */}
+        {/* IMDb 评分徽章（左上角） */}
+        {imdb_rate && imdb_rate !== '暂无评分' && imdb_rate !== 'N/A' && (
+          <div
+            className='absolute top-2 left-2 z-10 bg-[#f5c518] text-black text-[10px] sm:text-xs font-black px-1.5 py-0.5 rounded shadow-md flex items-center gap-0.5 transition-all duration-300 ease-out group-hover:scale-105'
+            title={`IMDb 评分: ${imdb_rate}`}
+          >
+            <span>IMDb</span>
+            <span>{imdb_rate}</span>
+          </div>
+        )}
+
+        {/* 豆瓣评分 / 集数徽章（右上角） */}
         {config.showRating && rate && (
-          <div className='absolute top-2 right-2 bg-pink-500 text-white text-xs font-bold w-7 h-7 rounded-full flex items-center justify-center shadow-md transition-all duration-300 ease-out group-hover:scale-110'>
+          <div
+            className='absolute top-2 right-2 z-10 bg-pink-500 text-white text-xs font-bold w-7 h-7 rounded-full flex items-center justify-center shadow-md transition-all duration-300 ease-out group-hover:scale-110'
+            title={`豆瓣评分: ${rate}`}
+          >
             {rate}
           </div>
         )}
 
         {actualEpisodes && actualEpisodes > 1 && (
-          <div className='absolute top-2 right-2 bg-green-500 text-white text-xs font-semibold px-2 py-1 rounded-md shadow-md transition-all duration-300 ease-out group-hover:scale-110'>
+          <div className='absolute top-2 right-2 z-10 bg-green-500 text-white text-xs font-semibold px-2 py-1 rounded-md shadow-md transition-all duration-300 ease-out group-hover:scale-110'>
             {currentEpisode
               ? `${currentEpisode}/${actualEpisodes}`
               : actualEpisodes}
           </div>
         )}
 
-        {/* 豆瓣链接 */}
+        {/* 豆瓣链接（悬浮显示） */}
         {config.showDoubanLink && actualDoubanId && (
           <a
             href={`https://movie.douban.com/subject/${actualDoubanId}`}
             target='_blank'
             rel='noopener noreferrer'
             onClick={(e) => e.stopPropagation()}
-            className='absolute top-2 left-2 opacity-0 -translate-x-2 transition-all duration-300 ease-in-out delay-100 group-hover:opacity-100 group-hover:translate-x-0'
+            className='absolute bottom-3 left-3 z-10 opacity-0 -translate-x-2 transition-all duration-300 ease-in-out delay-100 group-hover:opacity-100 group-hover:translate-x-0'
+            title='查看豆瓣详情'
           >
-            <div className='bg-green-500 text-white text-xs font-bold w-7 h-7 rounded-full flex items-center justify-center shadow-md hover:bg-green-600 hover:scale-[1.1] transition-all duration-300 ease-out'>
-              <Link size={16} />
+            <div className='bg-green-600 text-white text-xs font-bold w-7 h-7 rounded-full flex items-center justify-center shadow-md hover:bg-green-700 hover:scale-[1.1] transition-all duration-300 ease-out'>
+              <Link size={15} />
             </div>
           </a>
         )}

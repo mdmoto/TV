@@ -14,7 +14,8 @@ import VideoCard from '@/components/VideoCard';
 const SORT_OPTIONS = [
   { label: '近期热门', value: 'U' },
   { label: '最新上映', value: 'R' },
-  { label: '评分最高', value: 'S' },
+  { label: '豆瓣高分', value: 'S_DOUBAN' },
+  { label: 'IMDb高分', value: 'S_IMDB' },
   { label: '标记最多', value: 'T' },
 ];
 
@@ -382,6 +383,7 @@ function DoubanPageClient() {
                           poster={item.poster}
                           douban_id={item.id}
                           rate={item.rate}
+                          imdb_rate={item.imdb_rate}
                         />
                       </div>
                     ))}
