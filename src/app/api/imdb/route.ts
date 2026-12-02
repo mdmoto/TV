@@ -46,6 +46,7 @@ interface ImdbRequestItem {
   title?: string;
   original_title?: string;
   year?: string;
+  imdb_id?: string;
 }
 
 // 支持 POST /api/imdb 批量查询。客户端会分成小批，批内并发以缩短等待时间。
@@ -67,7 +68,7 @@ export async function POST(request: Request) {
         if (!displayTitle || displayTitle.length > 200) return;
 
         const searchTitle = item.original_title?.trim() || displayTitle;
-        const info = await getImdbRating(searchTitle, item.year);
+        const info = await getImdbRating(searchTitle, item.year, item.imdb_id);
         const key = `${displayTitle}_${item.year || ''}`.toLowerCase();
         results[key] = info;
         results[displayTitle] = info;

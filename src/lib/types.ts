@@ -83,20 +83,79 @@ export interface SearchResult {
   imdb_id?: string;
 }
 
-// 豆瓣数据结构
+// 豆瓣 / 统一卡片数据结构
 export interface DoubanItem {
   id: string;
   title: string;
   original_title?: string;
   poster: string;
+  backdrop?: string;
+  overview?: string;
   rate: string;
   year?: string;
   imdb_rate?: string;
   imdb_id?: string;
+  tmdb_id?: number;
+  media_type?: 'movie' | 'tv';
+  genres?: string[];
 }
 
 export interface DoubanResult {
   code: number;
   message: string;
   list: DoubanItem[];
+}
+
+// TMDB 详情与演职员数据结构
+export interface TmdbCastMember {
+  id: number;
+  name: string;
+  character?: string;
+  profile_path?: string;
+}
+
+export interface TmdbSeason {
+  id: number;
+  season_number: number;
+  name: string;
+  episode_count: number;
+  air_date?: string;
+  poster_path?: string;
+  overview?: string;
+}
+
+export interface TmdbDetail {
+  id: number;
+  media_type: 'movie' | 'tv';
+  title: string;
+  original_title: string;
+  overview: string;
+  poster: string;
+  backdrop: string;
+  release_date: string;
+  year: string;
+  runtime?: number;
+  vote_average: number;
+  vote_count: number;
+  genres: string[];
+  countries: string[];
+  imdb_id?: string;
+  imdb_rate?: string;
+  tagline?: string;
+  status?: string;
+  number_of_seasons?: number;
+  number_of_episodes?: number;
+  seasons?: TmdbSeason[];
+  cast: TmdbCastMember[];
+  directors: string[];
+  recommendations: DoubanItem[];
+}
+
+// 可插拔外部扩展源配置（例如网盘搜索 API / 自定义 JSON）
+export interface ExternalProviderConfig {
+  id: string;
+  name: string;
+  type: 'pansou' | 'custom_json';
+  endpoint: string;
+  enabled: boolean;
 }

@@ -157,17 +157,30 @@ async function fetchFromCinemeta(
  */
 export async function getImdbRating(
   title: string,
-  year?: string
+  year?: string,
+  imdbID?: string
 ): Promise<ImdbRatingResult> {
-  const normalizedTitle = title?.trim();
+  const normalizedTitle = title?.trim() || imdbID?.trim();
   if (!normalizedTitle) return { imdbRating: '暂无评分' };
 
-  const cacheKey = getCacheKey(normalizedTitle, year);
+  const cacheKey = imdbID
+    ? `id_${imdbID.toLowerCase()}`
+    : getCacheKey(normalizedTitle, year);
   const cached = ratingCache.get(cacheKey);
   const cacheTtl =
     cached?.imdbRating === '暂无评分' ? NEGATIVE_CACHE_TTL : POSITIVE_CACHE_TTL;
   if (cached && Date.now() - cached.timestamp < cacheTtl) {
     return { imdbRating: cached.imdbRating, imdbID: cached.imdbID };
+  }
+
+  if (imdbID && /^tt\d+$/i.test(imdbID.trim())) {
+    const id = imdbID.trim();
+    const directResult =
+      (await fetchFromOmdb({ imdbID: id })) || (await fetchFromCinemeta(id));
+    if (directResult) {
+      ratingCache.set(cacheKey, { ...directResult, timestamp: Date.now() });
+      return directResult;
+    }
   }
 
   const cleanedTitle = cleanTitleForSearch(normalizedTitle) || normalizedTitle;

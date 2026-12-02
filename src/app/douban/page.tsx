@@ -1,11 +1,12 @@
 'use client';
 
-import { Filter, RotateCcw } from 'lucide-react';
-import { useSearchParams } from 'next/navigation';
+import { Film, Filter, Globe, RotateCcw, Sparkles, Tv } from 'lucide-react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 
 import { getDoubanData } from '@/lib/douban.client';
 import { applyImdbRatings, fetchImdbRatingsClient } from '@/lib/imdb.client';
+import { fetchTmdbDiscoverClient } from '@/lib/tmdb.client';
 import { DoubanItem } from '@/lib/types';
 
 import DoubanCardSkeleton from '@/components/DoubanCardSkeleton';
@@ -15,9 +16,9 @@ import VideoCard from '@/components/VideoCard';
 const SORT_OPTIONS = [
   { label: '近期热门', value: 'U' },
   { label: '最新上映', value: 'R' },
-  { label: '豆瓣高分', value: 'S_DOUBAN' },
-  { label: 'IMDb高分', value: 'S_IMDB' },
-  { label: '标记最多', value: 'T' },
+  { label: '豆瓣 / TMDB 高分', value: 'S_DOUBAN' },
+  { label: 'IMDb 高分', value: 'S_IMDB' },
+  { label: '最多人看', value: 'T' },
 ];
 
 const GENRE_OPTIONS = [
@@ -52,6 +53,8 @@ const REGION_OPTIONS = [
   '法国',
   '德国',
   '意大利',
+  '印度',
+  '泰国',
 ];
 
 const YEAR_OPTIONS = [
@@ -66,51 +69,110 @@ const YEAR_OPTIONS = [
   { label: '2010年代', value: '2010,2019' },
   { label: '2000年代', value: '2000,2009' },
   { label: '90年代', value: '1990,1999' },
-  { label: '更早', value: '1900,1989' },
+  { label: '80年代', value: '1980,1989' },
+  { label: '更早', value: '1900,1979' },
 ];
 
+const MIN_RATING_OPTIONS = [
+  { label: '不限评分', value: '' },
+  { label: '7.0分+', value: '7' },
+  { label: '8.0分+', value: '8' },
+  { label: '8.5分+', value: '8.5' },
+];
+
+const DOUBAN_QUICK_TAGS = [
+  { label: '热门', type: 'movie', tag: '热门' },
+  { label: '美剧', type: 'tv', tag: '美剧' },
+  { label: '韩剧', type: 'tv', tag: '韩剧' },
+  { label: '日剧', type: 'tv', tag: '日剧' },
+  { label: '日漫', type: 'tv', tag: '日本动画' },
+  { label: '综艺', type: 'tv', tag: '综艺' },
+];
+
+function getImdbScore(item: DoubanItem): number {
+  if (!item.imdb_rate || item.imdb_rate === '暂无评分') return 0;
+  return Number.parseFloat(item.imdb_rate) || 0;
+}
+
+function getDoubanScore(item: DoubanItem): number {
+  if (!item.rate || item.rate === '暂无评分') return 0;
+  return Number.parseFloat(item.rate) || 0;
+}
+
+function sortDoubanItems(items: DoubanItem[], sort: string): DoubanItem[] {
+  if (sort === 'S_IMDB') {
+    return [...items].sort((a, b) => getImdbScore(b) - getImdbScore(a));
+  }
+  if (sort === 'S_DOUBAN') {
+    return [...items].sort((a, b) => getDoubanScore(b) - getDoubanScore(a));
+  }
+  return items;
+}
+
 function DoubanPageClient() {
+  const router = useRouter();
   const searchParams = useSearchParams();
-  const [doubanData, setDoubanData] = useState<DoubanItem[]>([]);
+  const [items, setItems] = useState<DoubanItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState(0);
   const [hasMore, setHasMore] = useState(true);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
-  const observerRef = useRef<IntersectionObserver | null>(null);
+  const [filterExpanded, setFilterExpanded] = useState(true);
   const loadingRef = useRef<HTMLDivElement>(null);
 
-  // 筛选状态
-  const [selectedSort, setSelectedSort] = useState('U');
+  // 数据引擎：tmdb（默认优先）或 douban
+  const [engine, setEngine] = useState<'tmdb' | 'douban'>('tmdb');
+  const [tmdbAvailable, setTmdbAvailable] = useState<boolean>(true);
+
+  const type = (searchParams.get('type') === 'tv' ? 'tv' : 'movie') as
+    | 'movie'
+    | 'tv';
+  const tag = searchParams.get('tag') || '热门';
+  const isTop250 = tag === 'top250';
+
+  // 精细筛选状态
+  const [selectedSort, setSelectedSort] = useState(
+    searchParams.get('sort') || 'U'
+  );
   const [selectedGenre, setSelectedGenre] = useState('全部');
   const [selectedRegion, setSelectedRegion] = useState('全部');
   const [selectedYear, setSelectedYear] = useState('');
+  const [selectedMinRating, setSelectedMinRating] = useState('');
 
-  const type = searchParams.get('type') || 'movie';
-  const tag = searchParams.get('tag') || '热门';
+  // 若进入豆瓣特定榜单（Top250、美剧、韩剧、日剧、综艺等），默认切到豆瓣引擎
+  useEffect(() => {
+    if (isTop250 || (tag !== '热门' && tag !== '')) {
+      setEngine('douban');
+    }
+  }, [isTop250, tag]);
 
-  const isTop250 = tag === 'top250';
-  const showFilter = !isTop250;
-
-  // 重置筛选
   const handleResetFilters = () => {
     setSelectedSort('U');
     setSelectedGenre('全部');
     setSelectedRegion('全部');
     setSelectedYear('');
+    setSelectedMinRating('');
   };
 
   const hasActiveFilters =
     selectedSort !== 'U' ||
     selectedGenre !== '全部' ||
     selectedRegion !== '全部' ||
-    selectedYear !== '';
+    selectedYear !== '' ||
+    selectedMinRating !== '';
 
-  // 生成骨架屏数据
-  const skeletonData = Array.from({ length: 25 }, (_, index) => index);
+  const activeFiltersRef = useRef({
+    sort: selectedSort,
+    minRating: selectedMinRating,
+  });
+  activeFiltersRef.current = {
+    sort: selectedSort,
+    minRating: selectedMinRating,
+  };
 
-  const fetchData = useCallback(
-    async (page: number, isInitial = false) => {
+  const fetchList = useCallback(
+    async (page: number, isInitial: boolean, signal: AbortSignal) => {
       try {
         if (isInitial) {
           setLoading(true);
@@ -121,106 +183,138 @@ function DoubanPageClient() {
 
         const genresParam = selectedGenre === '全部' ? '' : selectedGenre;
         const regionParam = selectedRegion === '全部' ? '' : selectedRegion;
+        let fetchedList: DoubanItem[] = [];
+        let more = false;
 
-        const data = await getDoubanData({
-          type: type as 'tv' | 'movie',
-          tag,
-          pageSize: 25,
-          pageStart: page * 25,
-          sort: selectedSort,
-          genres: genresParam,
-          countries: regionParam,
-          year_range: selectedYear,
-        });
+        // 当非 Top250 且用户选择 TMDB 引擎时，走 TMDB Discover 高级筛选
+        if (!isTop250 && engine === 'tmdb') {
+          const tmdbRes = await fetchTmdbDiscoverClient(
+            {
+              type,
+              page: page + 1,
+              sort: selectedSort,
+              genres: genresParam,
+              countries: regionParam,
+              year_range: selectedYear,
+              min_rating: selectedMinRating,
+            },
+            signal
+          );
 
-        if (data.code === 200) {
-          const rawList = data.list;
-          if (isInitial) {
-            setDoubanData(rawList);
+          if (tmdbRes.configured) {
+            setTmdbAvailable(true);
+            fetchedList = tmdbRes.list;
+            more = fetchedList.length >= 18;
           } else {
-            setDoubanData((prev) => [...prev, ...rawList]);
+            // 未配置 TMDB Key，自动切换为豆瓣双接口
+            setTmdbAvailable(false);
+            setEngine('douban');
           }
-          setHasMore(rawList.length === 25);
+        }
 
-          // 客户端后台静默补充 IMDb 评分，不阻断主列表渲染
-          fetchImdbRatingsClient(rawList, (ratings) => {
-            setDoubanData((current) => {
-              const updated = applyImdbRatings(current, ratings);
-
-              if (selectedSort === 'S_IMDB') {
-                return [...updated].sort((a, b) => {
-                  const scoreA =
-                    a.imdb_rate && a.imdb_rate !== '暂无评分'
-                      ? parseFloat(a.imdb_rate)
-                      : 0;
-                  const scoreB =
-                    b.imdb_rate && b.imdb_rate !== '暂无评分'
-                      ? parseFloat(b.imdb_rate)
-                      : 0;
-                  return scoreB - scoreA;
-                });
-              }
-
-              return updated;
-            });
+        // 若使用豆瓣引擎或上面未拿到数据且未配置 TMDB
+        if (
+          isTop250 ||
+          engine === 'douban' ||
+          (!tmdbAvailable && fetchedList.length === 0)
+        ) {
+          const doubanRes = await getDoubanData({
+            type,
+            tag,
+            pageSize: 25,
+            pageStart: page * 25,
+            sort: selectedSort,
+            genres: genresParam,
+            countries: regionParam,
+            year_range: selectedYear,
           });
+
+          if (doubanRes.code === 200) {
+            fetchedList = doubanRes.list;
+            if (selectedMinRating) {
+              const minNum = Number.parseFloat(selectedMinRating);
+              fetchedList = fetchedList.filter(
+                (i) => getDoubanScore(i) >= minNum
+              );
+            }
+            more = doubanRes.list.length === 25;
+          } else {
+            throw new Error(doubanRes.message || '获取片库数据失败');
+          }
+        }
+
+        const applySorting = (list: DoubanItem[]) =>
+          sortDoubanItems(list, activeFiltersRef.current.sort);
+
+        if (isInitial) {
+          setItems(applySorting(fetchedList));
         } else {
-          throw new Error(data.message || '获取数据失败');
+          setItems((prev) => applySorting([...prev, ...fetchedList]));
+        }
+        setHasMore(more);
+
+        // 后台非阻塞补充 IMDb 真实评分
+        if (fetchedList.length > 0) {
+          fetchImdbRatingsClient(
+            fetchedList,
+            (ratings) => {
+              setItems((current) =>
+                applySorting(applyImdbRatings(current, ratings))
+              );
+            },
+            signal
+          );
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : '获取豆瓣数据失败');
+        if (!signal.aborted) {
+          setError(err instanceof Error ? err.message : '获取片库数据失败');
+        }
       } finally {
-        if (isInitial) {
-          setLoading(false);
-        } else {
-          setIsLoadingMore(false);
+        if (!signal.aborted) {
+          if (isInitial) {
+            setLoading(false);
+          } else {
+            setIsLoadingMore(false);
+          }
         }
       }
     },
-    [type, tag, selectedSort, selectedGenre, selectedRegion, selectedYear]
+    [
+      type,
+      tag,
+      isTop250,
+      engine,
+      tmdbAvailable,
+      selectedSort,
+      selectedGenre,
+      selectedRegion,
+      selectedYear,
+      selectedMinRating,
+    ]
   );
 
-  // 当筛选条件或路由改变时重置并重新拉取
+  // 条件变化时重置并请求首页
   useEffect(() => {
-    if (!type || !tag) {
-      setError('缺少必要参数: type 或 tag');
-      setLoading(false);
-      return;
-    }
-
-    setDoubanData([]);
+    const controller = new AbortController();
+    setItems([]);
     setCurrentPage(0);
     setHasMore(true);
     setError(null);
+    fetchList(0, true, controller.signal);
+    return () => controller.abort();
+  }, [fetchList]);
 
-    fetchData(0, true);
-  }, [
-    type,
-    tag,
-    selectedSort,
-    selectedGenre,
-    selectedRegion,
-    selectedYear,
-    fetchData,
-  ]);
-
-  // 处理滚动加载更多
+  // 滚动加载下一页
   useEffect(() => {
-    if (currentPage > 0) {
-      fetchData(currentPage, false);
-    }
-  }, [currentPage, fetchData]);
+    if (currentPage === 0) return;
+    const controller = new AbortController();
+    fetchList(currentPage, false, controller.signal);
+    return () => controller.abort();
+  }, [currentPage, fetchList]);
 
-  // 设置滚动监听
+  // IntersectionObserver
   useEffect(() => {
-    if (!hasMore || isLoadingMore || loading) {
-      return;
-    }
-
-    if (!loadingRef.current) {
-      return;
-    }
-
+    if (!hasMore || isLoadingMore || loading || !loadingRef.current) return;
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries[0].isIntersecting && hasMore && !isLoadingMore) {
@@ -229,95 +323,180 @@ function DoubanPageClient() {
       },
       { threshold: 0.1 }
     );
-
     observer.observe(loadingRef.current);
-    observerRef.current = observer;
-
-    return () => {
-      if (observerRef.current) {
-        observerRef.current.disconnect();
-      }
-    };
+    return () => observer.disconnect();
   }, [hasMore, isLoadingMore, loading]);
 
-  const getPageTitle = () => {
-    const titleParam = searchParams.get('title');
-    if (titleParam) {
-      return titleParam;
-    }
-
-    if (!type || !tag) return '豆瓣内容';
-
-    const typeText = type === 'movie' ? '电影' : '电视剧';
-    const tagText = tag === 'top250' ? 'Top250' : tag;
-
-    return `${typeText} - ${tagText}`;
+  const switchMediaType = (nextType: 'movie' | 'tv') => {
+    const params = new URLSearchParams(searchParams.toString());
+    params.set('type', nextType);
+    params.set('tag', '热门');
+    params.set('title', nextType === 'movie' ? '探索电影' : '探索剧集');
+    router.push(`/douban?${params.toString()}`);
   };
 
-  const getActivePath = () => {
-    const params = new URLSearchParams();
-    if (type) params.set('type', type);
-    if (tag) params.set('tag', tag);
-    const titleParam = searchParams.get('title');
-    if (titleParam) params.set('title', titleParam);
-
-    const queryString = params.toString();
-    return `/douban${queryString ? `?${queryString}` : ''}`;
-  };
+  const skeletonData = Array.from({ length: 20 }, (_, idx) => idx);
 
   return (
-    <PageLayout activePath={getActivePath()}>
-      <div className='px-4 sm:px-10 py-4 sm:py-8 overflow-visible'>
-        {/* 页面标题 */}
-        <div className='mb-6 flex flex-col md:flex-row md:items-end justify-between gap-4'>
+    <PageLayout activePath='/douban'>
+      <div className='max-w-[1440px] mx-auto px-4 sm:px-8 py-4 sm:py-6'>
+        {/* 头部标题与引擎/频道切换 */}
+        <div className='flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6'>
           <div>
-            <h1 className='text-3xl font-bold text-gray-800 mb-2 dark:text-gray-200'>
-              {getPageTitle()}
+            <h1 className='text-2xl sm:text-3xl font-bold tracking-tight text-gray-900 dark:text-white'>
+              {isTop250
+                ? '经典高分榜 Top 250'
+                : type === 'movie'
+                ? '探索电影片库'
+                : '探索剧集片库'}
             </h1>
-            <p className='text-gray-600 dark:text-gray-400'>
-              来自豆瓣的精选内容 · 热门与多维筛选
+            <p className='text-xs sm:text-sm text-gray-500 dark:text-gray-400 mt-1'>
+              按年代、国家/地区、类型与 IMDb / 豆瓣评分自由组合检索
             </p>
           </div>
 
-          {showFilter && hasActiveFilters && (
-            <button
-              onClick={handleResetFilters}
-              className='inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-500 dark:text-red-400 bg-red-50 dark:bg-red-950/40 rounded-full border border-red-200 dark:border-red-900/50 hover:bg-red-100 dark:hover:bg-red-900/60 transition-colors w-fit'
-            >
-              <RotateCcw className='w-3.5 h-3.5' />
-              清空全部筛选
-            </button>
+          {!isTop250 && (
+            <div className='flex flex-wrap items-center gap-2'>
+              {/* 电影 / 剧集切换 */}
+              <div className='inline-flex p-1 rounded-full apple-glass'>
+                <button
+                  onClick={() => switchMediaType('movie')}
+                  className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium transition-all ${
+                    type === 'movie'
+                      ? 'bg-gray-900 text-white dark:bg-white dark:text-black shadow-sm'
+                      : 'text-gray-600 dark:text-gray-300'
+                  }`}
+                >
+                  <Film className='w-3.5 h-3.5' />
+                  <span>电影</span>
+                </button>
+                <button
+                  onClick={() => switchMediaType('tv')}
+                  className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium transition-all ${
+                    type === 'tv'
+                      ? 'bg-gray-900 text-white dark:bg-white dark:text-black shadow-sm'
+                      : 'text-gray-600 dark:text-gray-300'
+                  }`}
+                >
+                  <Tv className='w-3.5 h-3.5' />
+                  <span>剧集</span>
+                </button>
+              </div>
+
+              {/* 数据引擎切换 */}
+              {tmdbAvailable && (
+                <div className='inline-flex p-1 rounded-full apple-glass'>
+                  <button
+                    onClick={() => setEngine('tmdb')}
+                    className={`flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-medium transition-all ${
+                      engine === 'tmdb'
+                        ? 'bg-blue-600 text-white shadow-sm'
+                        : 'text-gray-600 dark:text-gray-300'
+                    }`}
+                  >
+                    <Globe className='w-3.5 h-3.5' />
+                    <span>TMDB 全球库</span>
+                  </button>
+                  <button
+                    onClick={() => setEngine('douban')}
+                    className={`flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-medium transition-all ${
+                      engine === 'douban'
+                        ? 'bg-emerald-600 text-white shadow-sm'
+                        : 'text-gray-600 dark:text-gray-300'
+                    }`}
+                  >
+                    <Sparkles className='w-3.5 h-3.5' />
+                    <span>豆瓣片单</span>
+                  </button>
+                </div>
+              )}
+
+              <button
+                onClick={() => setFilterExpanded(!filterExpanded)}
+                className='inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full apple-glass text-xs font-medium text-gray-700 dark:text-gray-200 hover:opacity-80'
+              >
+                <Filter className='w-3.5 h-3.5' />
+                <span>{filterExpanded ? '收起筛选' : '展开筛选'}</span>
+              </button>
+            </div>
           )}
         </div>
 
-        {/* 筛选面板 */}
-        {showFilter && (
-          <div className='mb-8 p-4 sm:p-5 rounded-2xl bg-white/70 dark:bg-gray-900/70 backdrop-blur-md border border-gray-200/80 dark:border-gray-800/80 shadow-sm space-y-3.5'>
-            {/* 排序筛选 */}
-            <div className='flex items-start text-sm'>
-              <span className='text-gray-500 dark:text-gray-400 font-medium w-14 shrink-0 pt-1 flex items-center gap-1'>
-                <Filter className='w-3.5 h-3.5' /> 排序
+        {/* 豆瓣专属快捷频道 */}
+        {!isTop250 && engine === 'douban' && (
+          <div className='mb-4 flex flex-wrap items-center gap-2'>
+            <span className='text-xs text-gray-500 dark:text-gray-400 mr-1'>
+              豆瓣专题:
+            </span>
+            {DOUBAN_QUICK_TAGS.map((qt) => {
+              const active = type === qt.type && tag === qt.tag;
+              return (
+                <button
+                  key={qt.label}
+                  onClick={() =>
+                    router.push(
+                      `/douban?type=${qt.type}&tag=${encodeURIComponent(
+                        qt.tag
+                      )}&title=${encodeURIComponent(qt.label)}`
+                    )
+                  }
+                  className={`px-3 py-1 rounded-full text-xs font-medium transition-all ${
+                    active
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'apple-glass text-gray-600 dark:text-gray-300 hover:bg-black/5 dark:hover:bg-white/10'
+                  }`}
+                >
+                  {qt.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Apple 磨砂玻璃精细筛选矩阵 */}
+        {!isTop250 && filterExpanded && (
+          <div className='mb-8 p-4 sm:p-5 rounded-2xl apple-glass space-y-3.5 shadow-sm'>
+            <div className='flex items-center justify-between'>
+              <div className='flex items-center gap-2 text-xs sm:text-sm font-semibold text-gray-800 dark:text-gray-200'>
+                <Filter className='w-4 h-4 text-blue-500' />
+                <span>多维精细筛片</span>
+              </div>
+              {hasActiveFilters && (
+                <button
+                  onClick={handleResetFilters}
+                  className='inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline'
+                >
+                  <RotateCcw className='w-3.5 h-3.5' />
+                  <span>重置筛选</span>
+                </button>
+              )}
+            </div>
+
+            {/* 排序 */}
+            <div className='flex items-start gap-3'>
+              <span className='text-xs font-medium text-gray-500 dark:text-gray-400 w-12 flex-shrink-0 pt-1.5'>
+                排序
               </span>
               <div className='flex flex-wrap gap-1.5'>
-                {SORT_OPTIONS.map((item) => (
+                {SORT_OPTIONS.map((opt) => (
                   <button
-                    key={item.value}
-                    onClick={() => setSelectedSort(item.value)}
-                    className={`px-3 py-1 text-xs rounded-lg font-medium transition-all ${
-                      selectedSort === item.value
-                        ? 'bg-green-600 text-white shadow-sm shadow-green-600/30'
-                        : 'bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700'
+                    key={opt.value}
+                    onClick={() => setSelectedSort(opt.value)}
+                    className={`px-3 py-1 rounded-full text-xs font-medium transition-all ${
+                      selectedSort === opt.value
+                        ? 'bg-gray-900 text-white dark:bg-white dark:text-black shadow-sm'
+                        : 'text-gray-600 dark:text-gray-300 hover:bg-black/[0.06] dark:hover:bg-white/[0.1]'
                     }`}
                   >
-                    {item.label}
+                    {opt.label}
                   </button>
                 ))}
               </div>
             </div>
 
-            {/* 类型筛选 */}
-            <div className='flex items-start text-sm'>
-              <span className='text-gray-500 dark:text-gray-400 font-medium w-14 shrink-0 pt-1'>
+            {/* 类型 */}
+            <div className='flex items-start gap-3'>
+              <span className='text-xs font-medium text-gray-500 dark:text-gray-400 w-12 flex-shrink-0 pt-1.5'>
                 类型
               </span>
               <div className='flex flex-wrap gap-1.5'>
@@ -325,10 +504,10 @@ function DoubanPageClient() {
                   <button
                     key={genre}
                     onClick={() => setSelectedGenre(genre)}
-                    className={`px-3 py-1 text-xs rounded-lg font-medium transition-all ${
+                    className={`px-3 py-1 rounded-full text-xs font-medium transition-all ${
                       selectedGenre === genre
-                        ? 'bg-green-600 text-white shadow-sm shadow-green-600/30'
-                        : 'bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700'
+                        ? 'bg-gray-900 text-white dark:bg-white dark:text-black shadow-sm'
+                        : 'text-gray-600 dark:text-gray-300 hover:bg-black/[0.06] dark:hover:bg-white/[0.1]'
                     }`}
                   >
                     {genre}
@@ -337,9 +516,9 @@ function DoubanPageClient() {
               </div>
             </div>
 
-            {/* 地区筛选 */}
-            <div className='flex items-start text-sm'>
-              <span className='text-gray-500 dark:text-gray-400 font-medium w-14 shrink-0 pt-1'>
+            {/* 国家/地区 */}
+            <div className='flex items-start gap-3'>
+              <span className='text-xs font-medium text-gray-500 dark:text-gray-400 w-12 flex-shrink-0 pt-1.5'>
                 地区
               </span>
               <div className='flex flex-wrap gap-1.5'>
@@ -347,10 +526,10 @@ function DoubanPageClient() {
                   <button
                     key={region}
                     onClick={() => setSelectedRegion(region)}
-                    className={`px-3 py-1 text-xs rounded-lg font-medium transition-all ${
+                    className={`px-3 py-1 rounded-full text-xs font-medium transition-all ${
                       selectedRegion === region
-                        ? 'bg-green-600 text-white shadow-sm shadow-green-600/30'
-                        : 'bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700'
+                        ? 'bg-gray-900 text-white dark:bg-white dark:text-black shadow-sm'
+                        : 'text-gray-600 dark:text-gray-300 hover:bg-black/[0.06] dark:hover:bg-white/[0.1]'
                     }`}
                   >
                     {region}
@@ -359,23 +538,45 @@ function DoubanPageClient() {
               </div>
             </div>
 
-            {/* 年份筛选 */}
-            <div className='flex items-start text-sm'>
-              <span className='text-gray-500 dark:text-gray-400 font-medium w-14 shrink-0 pt-1'>
+            {/* 年代 */}
+            <div className='flex items-start gap-3'>
+              <span className='text-xs font-medium text-gray-500 dark:text-gray-400 w-12 flex-shrink-0 pt-1.5'>
                 年代
               </span>
               <div className='flex flex-wrap gap-1.5'>
-                {YEAR_OPTIONS.map((yearItem) => (
+                {YEAR_OPTIONS.map((opt) => (
                   <button
-                    key={yearItem.label}
-                    onClick={() => setSelectedYear(yearItem.value)}
-                    className={`px-3 py-1 text-xs rounded-lg font-medium transition-all ${
-                      selectedYear === yearItem.value
-                        ? 'bg-green-600 text-white shadow-sm shadow-green-600/30'
-                        : 'bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700'
+                    key={opt.label}
+                    onClick={() => setSelectedYear(opt.value)}
+                    className={`px-3 py-1 rounded-full text-xs font-medium transition-all ${
+                      selectedYear === opt.value
+                        ? 'bg-gray-900 text-white dark:bg-white dark:text-black shadow-sm'
+                        : 'text-gray-600 dark:text-gray-300 hover:bg-black/[0.06] dark:hover:bg-white/[0.1]'
                     }`}
                   >
-                    {yearItem.label}
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* 最低评分 */}
+            <div className='flex items-start gap-3'>
+              <span className='text-xs font-medium text-gray-500 dark:text-gray-400 w-12 flex-shrink-0 pt-1.5'>
+                评分
+              </span>
+              <div className='flex flex-wrap gap-1.5'>
+                {MIN_RATING_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.label}
+                    onClick={() => setSelectedMinRating(opt.value)}
+                    className={`px-3 py-1 rounded-full text-xs font-medium transition-all ${
+                      selectedMinRating === opt.value
+                        ? 'bg-gray-900 text-white dark:bg-white dark:text-black shadow-sm'
+                        : 'text-gray-600 dark:text-gray-300 hover:bg-black/[0.06] dark:hover:bg-white/[0.1]'
+                    }`}
+                  >
+                    {opt.label}
                   </button>
                 ))}
               </div>
@@ -383,76 +584,58 @@ function DoubanPageClient() {
           </div>
         )}
 
-        {/* 内容展示区域 */}
-        <div className='max-w-[95%] mx-auto mt-4 overflow-visible'>
-          {error ? (
-            <div className='flex justify-center items-center h-40'>
-              <div className='text-red-500 text-center'>
-                <div className='text-lg font-semibold mb-2'>加载失败</div>
-                <div className='text-sm'>{error}</div>
-              </div>
-            </div>
-          ) : (
-            <>
-              {/* 内容网格 */}
-              <div className='grid grid-cols-3 gap-x-2 gap-y-12 px-0 sm:px-2 sm:grid-cols-[repeat(auto-fit,minmax(160px,1fr))] sm:gap-x-8 sm:gap-y-20'>
-                {loading
-                  ? skeletonData.map((index) => (
-                      <DoubanCardSkeleton key={index} />
-                    ))
-                  : doubanData.map((item, index) => (
-                      <div key={`${item.id}-${index}`} className='w-full'>
-                        <VideoCard
-                          from='douban'
-                          title={item.title}
-                          poster={item.poster}
-                          douban_id={item.id}
-                          rate={item.rate}
-                          imdb_rate={item.imdb_rate}
-                        />
-                      </div>
-                    ))}
-              </div>
-
-              {/* 加载更多指示器 */}
-              {hasMore && !loading && (
-                <div
-                  ref={(el) => {
-                    if (el && el.offsetParent !== null) {
-                      (
-                        loadingRef as React.MutableRefObject<HTMLDivElement | null>
-                      ).current = el;
-                    }
-                  }}
-                  className='flex justify-center mt-12 py-8'
-                >
-                  {isLoadingMore && (
-                    <div className='flex items-center gap-2'>
-                      <div className='animate-spin rounded-full h-6 w-6 border-b-2 border-green-500'></div>
-                      <span className='text-gray-600 dark:text-gray-400 text-sm'>
-                        正在加载更多...
-                      </span>
+        {/* 内容网格 */}
+        {error ? (
+          <div className='flex flex-col items-center justify-center py-20 gap-3'>
+            <p className='text-sm text-red-500'>{error}</p>
+            <button
+              onClick={() => window.location.reload()}
+              className='px-4 py-2 rounded-full apple-glass text-xs font-medium'
+            >
+              重新加载
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className='grid grid-cols-3 sm:grid-cols-[repeat(auto-fill,_minmax(10.5rem,_1fr))] gap-4 sm:gap-6'>
+              {loading
+                ? skeletonData.map((idx) => <DoubanCardSkeleton key={idx} />)
+                : items.map((item, idx) => (
+                    <div key={`${item.id}-${idx}`} className='w-full'>
+                      <VideoCard
+                        from='douban'
+                        title={item.title}
+                        original_title={item.original_title}
+                        poster={item.poster}
+                        douban_id={item.id}
+                        tmdb_id={item.tmdb_id}
+                        media_type={item.media_type}
+                        year={item.year}
+                        rate={item.rate}
+                        imdb_rate={item.imdb_rate}
+                      />
                     </div>
-                  )}
-                </div>
-              )}
+                  ))}
+            </div>
 
-              {/* 没有更多数据提示 */}
-              {!hasMore && doubanData.length > 0 && (
-                <div className='text-center text-gray-500 py-8 text-sm'>
-                  已加载全部内容
-                </div>
-              )}
+            {!loading && items.length === 0 && (
+              <div className='text-center py-20 text-sm text-gray-500 dark:text-gray-400'>
+                没有找到符合当前筛选条件的影片，尝试放宽年代或评分条件
+              </div>
+            )}
 
-              {/* 空状态 */}
-              {!loading && doubanData.length === 0 && !error && (
-                <div className='text-center text-gray-500 py-16 text-base'>
-                  暂无匹配的影视内容，请尝试调整筛选条件
-                </div>
-              )}
-            </>
-          )}
-        </div>
+            {hasMore && !loading && (
+              <div ref={loadingRef} className='flex justify-center py-10'>
+                {isLoadingMore && (
+                  <div className='flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400'>
+                    <div className='w-4 h-4 border-2 border-gray-400 border-t-transparent rounded-full animate-spin' />
+                    <span>正在加载更多影片...</span>
+                  </div>
+                )}
+              </div>
+            )}
+          </>
+        )}
       </div>
     </PageLayout>
   );

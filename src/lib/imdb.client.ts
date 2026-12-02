@@ -25,7 +25,7 @@ export function applyImdbRatings(
     return {
       ...item,
       imdb_rate: info.imdbRating,
-      imdb_id: info.imdbID,
+      imdb_id: info.imdbID || item.imdb_id,
     };
   });
 }

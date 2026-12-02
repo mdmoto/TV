@@ -21,6 +21,7 @@ interface VideoCardProps {
   id?: string;
   source?: string;
   title?: string;
+  original_title?: string;
   query?: string;
   poster?: string;
   episodes?: number;
@@ -30,6 +31,8 @@ interface VideoCardProps {
   from: 'playrecord' | 'favorite' | 'search' | 'douban';
   currentEpisode?: number;
   douban_id?: string;
+  tmdb_id?: number;
+  media_type?: 'movie' | 'tv';
   onDelete?: () => void;
   rate?: string;
   imdb_rate?: string;
@@ -39,6 +42,7 @@ interface VideoCardProps {
 export default function VideoCard({
   id,
   title = '',
+  original_title,
   query = '',
   poster = '',
   episodes,
@@ -49,6 +53,8 @@ export default function VideoCard({
   from,
   currentEpisode,
   douban_id,
+  tmdb_id,
+  media_type,
   onDelete,
   rate,
   imdb_rate,
@@ -189,7 +195,18 @@ export default function VideoCard({
 
   const handleClick = useCallback(() => {
     if (from === 'douban') {
-      router.push(`/play?title=${encodeURIComponent(actualTitle.trim())}`);
+      const params = new URLSearchParams({
+        title: actualTitle.trim(),
+      });
+      if (tmdb_id) params.set('tmdb_id', String(tmdb_id));
+      if (media_type) params.set('stype', media_type);
+      if (original_title) params.set('otitle', original_title);
+      if (actualYear) params.set('year', actualYear);
+      if (actualPoster) params.set('poster', actualPoster);
+      if (rate && rate !== '暂无评分') params.set('rate', rate);
+      if (imdb_rate && imdb_rate !== '暂无评分')
+        params.set('imdb_rate', imdb_rate);
+      router.push(`/play?${params.toString()}`);
     } else if (actualSource && actualId) {
       router.push(
         `/play?source=${actualSource}&id=${actualId}&title=${encodeURIComponent(
@@ -211,6 +228,12 @@ export default function VideoCard({
     isAggregate,
     actualQuery,
     actualSearchType,
+    tmdb_id,
+    media_type,
+    original_title,
+    actualPoster,
+    rate,
+    imdb_rate,
   ]);
 
   const config = useMemo(() => {
@@ -255,13 +278,15 @@ export default function VideoCard({
     return configs[from] || configs.search;
   }, [from, isAggregate, actualDoubanId, rate]);
 
+  const isDoubanRawId = Boolean(actualDoubanId) && /^\d+$/.test(actualDoubanId);
+
   return (
     <div
-      className='group relative w-full rounded-lg bg-transparent cursor-pointer transition-all duration-300 ease-in-out hover:scale-[1.05]'
+      className='group relative w-full rounded-2xl bg-transparent cursor-pointer transition-all duration-300 ease-out hover:scale-[1.03]'
       onClick={handleClick}
     >
       {/* 海报容器 */}
-      <div className='relative aspect-[2/3] overflow-hidden rounded-lg'>
+      <div className='relative aspect-[2/3] overflow-hidden rounded-2xl shadow-sm group-hover:shadow-2xl ring-1 ring-black/[0.06] dark:ring-white/[0.1] transition-shadow duration-300'>
         {/* 骨架屏 */}
         {!isLoading && <ImagePlaceholder aspectRatio='aspect-[2/3]' />}
         {/* 图片 */}
@@ -270,7 +295,7 @@ export default function VideoCard({
             src={processImageUrl(actualPoster)}
             alt={actualTitle}
             fill
-            className={`object-cover transition-opacity duration-300 ${
+            className={`object-cover transition-all duration-500 group-hover:scale-105 ${
               isLoading ? 'opacity-100' : 'opacity-0'
             }`}
             referrerPolicy='no-referrer'
@@ -281,44 +306,46 @@ export default function VideoCard({
             }}
           />
         ) : (
-          <div className='absolute inset-0 flex items-center justify-center bg-gray-200 dark:bg-gray-800 text-gray-400 text-xs text-center p-2'>
+          <div className='absolute inset-0 flex items-center justify-center bg-gray-200 dark:bg-white/10 text-gray-500 dark:text-gray-400 text-xs text-center p-2'>
             <span>{actualTitle}</span>
           </div>
         )}
 
         {/* 悬浮遮罩 */}
-        <div className='absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent opacity-0 transition-opacity duration-300 ease-in-out group-hover:opacity-100' />
+        <div className='absolute inset-0 bg-gradient-to-t from-black/80 via-black/15 to-transparent opacity-0 transition-opacity duration-300 ease-out group-hover:opacity-100' />
 
         {/* 播放按钮 */}
         {config.showPlayButton && (
-          <div className='absolute inset-0 flex items-center justify-center opacity-0 transition-all duration-300 ease-in-out delay-75 group-hover:opacity-100 group-hover:scale-100'>
-            <PlayCircleIcon
-              size={50}
-              strokeWidth={0.8}
-              className='text-white fill-transparent transition-all duration-300 ease-out hover:fill-green-500 hover:scale-[1.1]'
-            />
+          <div className='absolute inset-0 flex items-center justify-center opacity-0 transition-all duration-300 ease-out group-hover:opacity-100'>
+            <div className='w-12 h-12 rounded-full bg-white/25 backdrop-blur-md border border-white/40 flex items-center justify-center shadow-xl group-hover:scale-105 transition-transform'>
+              <PlayCircleIcon
+                size={30}
+                strokeWidth={1.6}
+                className='text-white fill-white/10'
+              />
+            </div>
           </div>
         )}
 
         {/* 操作按钮 */}
         {(config.showHeart || config.showCheckCircle) && (
-          <div className='absolute bottom-3 right-3 flex gap-3 opacity-0 translate-y-2 transition-all duration-300 ease-in-out group-hover:opacity-100 group-hover:translate-y-0'>
+          <div className='absolute bottom-3 right-3 flex gap-2.5 opacity-0 translate-y-2 transition-all duration-300 ease-out group-hover:opacity-100 group-hover:translate-y-0 z-10'>
             {config.showCheckCircle && (
               <CheckCircle
                 onClick={handleDeleteRecord}
                 size={20}
-                className='text-white transition-all duration-300 ease-out hover:stroke-green-500 hover:scale-[1.1]'
+                className='text-white transition-all duration-200 hover:stroke-emerald-400 hover:scale-110'
               />
             )}
             {config.showHeart && (
               <Heart
                 onClick={handleToggleFavorite}
                 size={20}
-                className={`transition-all duration-300 ease-out ${
+                className={`transition-all duration-200 ${
                   favorited
-                    ? 'fill-red-600 stroke-red-600'
+                    ? 'fill-red-500 stroke-red-500'
                     : 'fill-transparent stroke-white hover:stroke-red-400'
-                } hover:scale-[1.1]`}
+                } hover:scale-110`}
               />
             )}
           </div>
@@ -327,7 +354,7 @@ export default function VideoCard({
         {/* IMDb 评分徽章（左上角） */}
         {imdb_rate && imdb_rate !== '暂无评分' && imdb_rate !== 'N/A' && (
           <div
-            className='absolute top-2 left-2 z-10 bg-[#f5c518] text-black text-[10px] sm:text-xs font-black px-1.5 py-0.5 rounded shadow-md flex items-center gap-0.5 transition-all duration-300 ease-out group-hover:scale-105'
+            className='absolute top-2 left-2 z-10 bg-[#f5c518] text-black text-[10px] sm:text-[11px] font-black px-1.5 py-0.5 rounded-md shadow-md flex items-center gap-0.5 transition-transform duration-300 group-hover:scale-105'
             title={`IMDb 评分: ${imdb_rate}`}
           >
             <span>IMDb</span>
@@ -335,36 +362,37 @@ export default function VideoCard({
           </div>
         )}
 
-        {/* 豆瓣评分 / 集数徽章（右上角） */}
-        {config.showRating && rate && (
+        {/* 豆瓣 / TMDB 评分徽章（右上角） */}
+        {config.showRating && rate && rate !== '暂无评分' && (
           <div
-            className='absolute top-2 right-2 z-10 bg-pink-500 text-white text-xs font-bold w-7 h-7 rounded-full flex items-center justify-center shadow-md transition-all duration-300 ease-out group-hover:scale-110'
-            title={`豆瓣评分: ${rate}`}
+            className='absolute top-2 right-2 z-10 bg-black/65 backdrop-blur-md border border-white/20 text-white text-[11px] font-semibold px-2 py-0.5 rounded-full flex items-center gap-0.5 shadow-md transition-transform duration-300 group-hover:scale-105'
+            title={`${tmdb_id ? 'TMDB' : '豆瓣'} 评分: ${rate}`}
           >
-            {rate}
+            <span className='text-amber-400'>★</span>
+            <span>{rate}</span>
           </div>
         )}
 
         {actualEpisodes && actualEpisodes > 1 && (
-          <div className='absolute top-2 right-2 z-10 bg-green-500 text-white text-xs font-semibold px-2 py-1 rounded-md shadow-md transition-all duration-300 ease-out group-hover:scale-110'>
+          <div className='absolute top-2 right-2 z-10 bg-black/70 backdrop-blur-md border border-white/20 text-white text-[11px] font-semibold px-2 py-0.5 rounded-full shadow-md'>
             {currentEpisode
               ? `${currentEpisode}/${actualEpisodes}`
-              : actualEpisodes}
+              : `${actualEpisodes}集`}
           </div>
         )}
 
-        {/* 豆瓣链接（悬浮显示） */}
-        {config.showDoubanLink && actualDoubanId && (
+        {/* 豆瓣链接（仅当为纯数字豆瓣ID时悬浮显示） */}
+        {config.showDoubanLink && isDoubanRawId && (
           <a
             href={`https://movie.douban.com/subject/${actualDoubanId}`}
             target='_blank'
             rel='noopener noreferrer'
             onClick={(e) => e.stopPropagation()}
-            className='absolute bottom-3 left-3 z-10 opacity-0 -translate-x-2 transition-all duration-300 ease-in-out delay-100 group-hover:opacity-100 group-hover:translate-x-0'
+            className='absolute bottom-3 left-3 z-10 opacity-0 -translate-x-2 transition-all duration-300 ease-out group-hover:opacity-100 group-hover:translate-x-0'
             title='查看豆瓣详情'
           >
-            <div className='bg-green-600 text-white text-xs font-bold w-7 h-7 rounded-full flex items-center justify-center shadow-md hover:bg-green-700 hover:scale-[1.1] transition-all duration-300 ease-out'>
-              <Link size={15} />
+            <div className='bg-black/65 backdrop-blur-md border border-white/20 text-white w-7 h-7 rounded-full flex items-center justify-center shadow-md hover:bg-black/85 hover:scale-110 transition-all'>
+              <Link size={14} />
             </div>
           </a>
         )}
@@ -372,26 +400,32 @@ export default function VideoCard({
 
       {/* 进度条 */}
       {config.showProgress && progress !== undefined && (
-        <div className='mt-1 h-1 w-full bg-gray-200 rounded-full overflow-hidden'>
+        <div className='mt-2 h-1 w-full bg-black/10 dark:bg-white/15 rounded-full overflow-hidden'>
           <div
-            className='h-full bg-green-500 transition-all duration-500 ease-out'
+            className='h-full bg-gray-900 dark:bg-white transition-all duration-500 ease-out rounded-full'
             style={{ width: `${progress}%` }}
           />
         </div>
       )}
 
-      {/* 标题与来源 */}
-      <div className='mt-2 text-center'>
-        <span className='block text-sm font-semibold truncate text-gray-900 dark:text-gray-100 transition-colors duration-300 ease-in-out group-hover:text-green-600 dark:group-hover:text-green-400'>
+      {/* 标题与年份/来源 */}
+      <div className='mt-2.5 px-0.5'>
+        <div className='text-[13px] sm:text-sm font-medium truncate text-gray-900 dark:text-gray-100 transition-colors group-hover:text-blue-600 dark:group-hover:text-white'>
           {actualTitle}
-        </span>
-        {config.showSourceName && source_name && (
-          <span className='block text-xs text-gray-500 dark:text-gray-400 mt-1'>
-            <span className='inline-block border rounded px-2 py-0.5 border-gray-500/60 dark:border-gray-400/60 transition-all duration-300 ease-in-out group-hover:border-green-500/60 group-hover:text-green-600 dark:group-hover:text-green-400'>
-              {source_name}
-            </span>
-          </span>
-        )}
+        </div>
+        {(actualYear && actualYear !== 'unknown') ||
+        (config.showSourceName && source_name) ? (
+          <div className='flex items-center gap-1.5 mt-0.5 text-[11px] text-gray-500 dark:text-gray-400 truncate'>
+            {actualYear && actualYear !== 'unknown' && (
+              <span>{actualYear}</span>
+            )}
+            {config.showSourceName && source_name && (
+              <span className='inline-block border border-black/10 dark:border-white/15 rounded px-1.5 py-[1px] text-[10px]'>
+                {source_name}
+              </span>
+            )}
+          </div>
+        ) : null}
       </div>
     </div>
   );

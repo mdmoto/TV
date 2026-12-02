@@ -29,7 +29,7 @@ export const LogoutButton: React.FC = () => {
   return (
     <button
       onClick={handleLogout}
-      className='w-10 h-10 p-2 rounded-full flex items-center justify-center text-gray-600 hover:bg-gray-200/50 dark:text-gray-300 dark:hover:bg-gray-700/50 transition-colors'
+      className='w-9 h-9 p-2 rounded-full flex items-center justify-center apple-glass text-gray-700 dark:text-gray-200 hover:scale-105 transition-transform'
       aria-label='Logout'
     >
       <LogOut className='w-full h-full' />
