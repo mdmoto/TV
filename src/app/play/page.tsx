@@ -1409,17 +1409,17 @@ function PlayPageClient() {
   };
 
   const renderTmdbArchiveSection = () => {
-    if (!tmdbDetail && !detail?.desc && cloudLinks.length === 0) return null;
-
     const displayPoster = tmdbDetail?.poster || videoCover || initialPoster;
     const displayTitle = tmdbDetail?.title || videoTitle || '影片档案';
-    const displayOriginalTitle = tmdbDetail?.original_title;
+    const displayOriginalTitle = tmdbDetail?.original_title || originalTitle;
     const displayOverview = tmdbDetail?.overview || detail?.desc;
     const displayYear = tmdbDetail?.year || detail?.year || videoYear;
     const displayTmdbRate =
       tmdbDetail?.vote_average && tmdbDetail.vote_average > 0
         ? String(tmdbDetail.vote_average)
         : initialRate;
+
+    if (!displayTitle && !displayPoster && !displayOverview) return null;
 
     return (
       <div className='space-y-8 mt-4'>
@@ -1562,10 +1562,16 @@ function PlayPageClient() {
                 </p>
               )}
 
-              {displayOverview && (
+              {displayOverview ? (
                 <p className='text-sm leading-relaxed text-gray-700 dark:text-gray-300 whitespace-pre-line'>
                   {displayOverview}
                 </p>
+              ) : (
+                <div className='space-y-2 pt-1 animate-pulse'>
+                  <div className='h-3.5 w-full rounded bg-black/5 dark:bg-white/10' />
+                  <div className='h-3.5 w-5/6 rounded bg-black/5 dark:bg-white/10' />
+                  <div className='h-3.5 w-2/3 rounded bg-black/5 dark:bg-white/10' />
+                </div>
               )}
 
               {/* 演职员表 */}
@@ -1640,86 +1646,6 @@ function PlayPageClient() {
     );
   };
 
-  if (loading) {
-    return (
-      <PageLayout activePath='/play'>
-        <div className='max-w-[1440px] mx-auto px-4 sm:px-8 py-16 flex flex-col items-center justify-center min-h-[70vh]'>
-          <div className='w-full max-w-md apple-glass rounded-3xl p-8 text-center shadow-2xl space-y-5'>
-            <div className='w-12 h-12 mx-auto rounded-full border-2 border-blue-500 border-t-transparent animate-spin' />
-            <div className='space-y-1.5'>
-              <h2 className='text-lg font-semibold text-gray-900 dark:text-white'>
-                {videoTitle || '正在准备影片'}
-              </h2>
-              <p className='text-xs sm:text-sm text-gray-500 dark:text-gray-400'>
-                {loadingMessage}
-              </p>
-              {streamProgress && loadingStage === 'searching' && (
-                <p className='text-xs text-blue-500 font-medium'>
-                  并发探源进度 {streamProgress.completed}/{streamProgress.total}
-                  {streamProgress.currentSite
-                    ? ` · ${streamProgress.currentSite}`
-                    : ''}
-                </p>
-              )}
-            </div>
-            <div className='w-full bg-black/10 dark:bg-white/10 rounded-full h-1.5 overflow-hidden'>
-              <div
-                className='h-full bg-blue-500 rounded-full transition-all duration-500'
-                style={{
-                  width:
-                    loadingStage === 'searching' || loadingStage === 'fetching'
-                      ? '35%'
-                      : loadingStage === 'preferring'
-                      ? '75%'
-                      : '100%',
-                }}
-              />
-            </div>
-          </div>
-        </div>
-      </PageLayout>
-    );
-  }
-
-  if (error) {
-    return (
-      <PageLayout activePath='/play'>
-        <div className='max-w-[1440px] mx-auto px-4 sm:px-8 py-6 space-y-6'>
-          <div className='apple-glass rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4'>
-            <div>
-              <h2 className='text-lg font-semibold text-gray-900 dark:text-white'>
-                {videoTitle || '未命中自动直连源'}
-              </h2>
-              <p className='text-xs sm:text-sm text-gray-500 dark:text-gray-400 mt-1'>
-                {error}
-              </p>
-            </div>
-            <div className='flex flex-wrap gap-2'>
-              {videoTitle && (
-                <button
-                  onClick={() =>
-                    router.push(`/search?q=${encodeURIComponent(videoTitle)}`)
-                  }
-                  className='px-4 py-2 rounded-full bg-gray-900 text-white dark:bg-white dark:text-black text-xs font-semibold hover:opacity-90'
-                >
-                  前往流式搜索页手选
-                </button>
-              )}
-              <button
-                onClick={() => window.location.reload()}
-                className='px-4 py-2 rounded-full apple-glass text-xs font-medium text-gray-700 dark:text-gray-200'
-              >
-                重试一次
-              </button>
-            </div>
-          </div>
-
-          {renderTmdbArchiveSection()}
-        </div>
-      </PageLayout>
-    );
-  }
-
   return (
     <PageLayout activePath='/play'>
       {/* 顶部柔和剧照氛围光晕 */}
@@ -1738,7 +1664,7 @@ function PlayPageClient() {
         {/* 第一行：影片标题 */}
         <div className='flex flex-wrap items-center justify-between gap-3'>
           <h1 className='text-xl sm:text-2xl font-bold tracking-tight text-gray-900 dark:text-white'>
-            {videoTitle || '影片标题'}
+            {videoTitle || tmdbDetail?.title || '影片标题'}
             {totalEpisodes > 1 && (
               <span className='text-gray-500 dark:text-gray-400 font-medium text-base sm:text-lg'>
                 {` · 第 ${currentEpisodeIndex + 1} 集`}
@@ -1759,7 +1685,7 @@ function PlayPageClient() {
           </button>
         </div>
 
-        {/* 第二行：纯净播放器与选集测速面板 */}
+        {/* 第二行：播放器模块（含内置探源/测速进度层）与右侧选集面板 */}
         <div
           className={`grid gap-4 lg:h-[520px] xl:h-[640px] transition-all duration-300 ${
             isEpisodeSelectorCollapsed
@@ -1773,10 +1699,99 @@ function PlayPageClient() {
             }`}
           >
             <div className='relative w-full h-[260px] sm:h-[360px] lg:h-full bg-black'>
+              {/* 播放器背景封面（探源/报错时作氛围底图） */}
+              {(loading || error) &&
+                (tmdbDetail?.backdrop || videoCover || initialPoster) && (
+                  <img
+                    src={processImageUrl(
+                      tmdbDetail?.backdrop || videoCover || initialPoster
+                    )}
+                    alt=''
+                    className='absolute inset-0 w-full h-full object-cover opacity-30 blur-md scale-105 pointer-events-none'
+                  />
+                )}
+
               <div ref={artRef} className='w-full h-full' />
 
-              {isVideoLoading && (
-                <div className='absolute inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center z-30'>
+              {/* 阶段一：正在播放器模块内探源与测速优选（图1样式直接嵌入播放器框内） */}
+              {loading && (
+                <div className='absolute inset-0 z-30 flex items-center justify-center p-4 bg-black/55 backdrop-blur-md'>
+                  <div className='w-full max-w-sm rounded-3xl apple-glass p-6 sm:p-7 text-center shadow-2xl space-y-4'>
+                    <div className='w-10 h-10 mx-auto rounded-full border-2 border-blue-500 border-t-transparent animate-spin' />
+                    <div className='space-y-1'>
+                      <h3 className='text-base sm:text-lg font-semibold text-gray-900 dark:text-white truncate'>
+                        {videoTitle || tmdbDetail?.title || '正在准备影片'}
+                      </h3>
+                      <p className='text-xs sm:text-sm text-gray-600 dark:text-gray-300'>
+                        {loadingMessage}
+                      </p>
+                      {streamProgress && loadingStage === 'searching' && (
+                        <p className='text-[11px] text-blue-500 font-medium'>
+                          并发探源 {streamProgress.completed}/
+                          {streamProgress.total}
+                          {streamProgress.currentSite
+                            ? ` · ${streamProgress.currentSite}`
+                            : ''}
+                        </p>
+                      )}
+                    </div>
+                    <div className='w-full bg-black/10 dark:bg-white/15 rounded-full h-1.5 overflow-hidden'>
+                      <div
+                        className='h-full bg-blue-500 rounded-full transition-all duration-500'
+                        style={{
+                          width:
+                            loadingStage === 'searching' ||
+                            loadingStage === 'fetching'
+                              ? '40%'
+                              : loadingStage === 'preferring'
+                              ? '78%'
+                              : '100%',
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* 阶段二：未找到直连播放源时，在播放器框内温和提示，下方简介档案仍完整可看 */}
+              {!loading && error && (
+                <div className='absolute inset-0 z-30 flex items-center justify-center p-4 bg-black/65 backdrop-blur-md'>
+                  <div className='w-full max-w-sm rounded-3xl apple-glass p-6 text-center shadow-2xl space-y-4'>
+                    <div className='space-y-1.5'>
+                      <h3 className='text-base font-semibold text-gray-900 dark:text-white'>
+                        暂未命中自动直连源
+                      </h3>
+                      <p className='text-xs text-gray-600 dark:text-gray-300'>
+                        {error}
+                      </p>
+                    </div>
+                    <div className='flex flex-wrap justify-center gap-2'>
+                      {videoTitle && (
+                        <button
+                          onClick={() =>
+                            router.push(
+                              `/search?q=${encodeURIComponent(videoTitle)}`
+                            )
+                          }
+                          className='px-4 py-2 rounded-full bg-gray-900 text-white dark:bg-white dark:text-black text-xs font-semibold hover:opacity-90'
+                        >
+                          去流式搜索页手选
+                        </button>
+                      )}
+                      <button
+                        onClick={() => window.location.reload()}
+                        className='px-4 py-2 rounded-full bg-black/10 dark:bg-white/15 text-xs font-medium text-gray-800 dark:text-gray-200'
+                      >
+                        重试一次
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* 阶段三：视频缓冲或换源遮罩 */}
+              {!loading && !error && isVideoLoading && (
+                <div className='absolute inset-0 bg-black/75 backdrop-blur-md flex items-center justify-center z-30'>
                   <div className='text-center space-y-3'>
                     <div className='w-9 h-9 mx-auto rounded-full border-2 border-white border-t-transparent animate-spin' />
                     <p className='text-sm font-medium text-white'>
@@ -1849,7 +1864,7 @@ function PlayPageClient() {
           </div>
         )}
 
-        {/* 影视详尽档案 + 演职员 + 网盘扩展源 + 相似推荐 */}
+        {/* 影视详尽档案 + 演职员 + 网盘扩展源 + 相似推荐（进入页面立刻呈现） */}
         {renderTmdbArchiveSection()}
       </div>
     </PageLayout>
