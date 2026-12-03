@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowUpRight, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ArrowUpRight } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { StreamSearchProgress } from '@/lib/search.client';
@@ -66,16 +66,15 @@ export default function PlayerAdCarousel({
   loadingMessage,
   streamProgress,
 }: PlayerAdCarouselProps) {
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [activeIndex, setActiveIndex] = useState<number | null>(null);
 
   useEffect(() => {
-    const timer = setInterval(() => {
-      setActiveIndex((prev) => (prev + 1) % AI_CENTER_ADS.length);
-    }, 3000);
-    return () => clearInterval(timer);
+    // 每次加载仅在客户端随机抽取 1 张广告并保持静止展示，避免 SSR 闪跳与自动轮播打断阅读
+    setActiveIndex(Math.floor(Math.random() * AI_CENTER_ADS.length));
   }, []);
 
-  const currentAd = AI_CENTER_ADS[activeIndex];
+  const currentAd =
+    activeIndex !== null ? AI_CENTER_ADS[activeIndex] : undefined;
   const progressPercent =
     loadingStage === 'searching' || loadingStage === 'fetching'
       ? streamProgress && streamProgress.total > 0
@@ -93,98 +92,67 @@ export default function PlayerAdCarousel({
 
   return (
     <div className='relative w-full h-full bg-[#09090b] overflow-hidden select-none'>
-      {/* 整卡可点击跳转至对应落地页 */}
-      <a
-        href={currentAd.href}
-        target='_blank'
-        rel='noopener noreferrer'
-        className='group relative block w-full h-full'
-      >
-        {/* 背景视觉图 */}
-        {AI_CENTER_ADS.map((ad, idx) => (
-          // eslint-disable-next-line @next/next/no-img-element
+      {/* 整卡可点击跳转至对应落地页（每次加载固定随机展示 1 张） */}
+      {currentAd && (
+        <a
+          href={currentAd.href}
+          target='_blank'
+          rel='noopener noreferrer'
+          className='group relative block w-full h-full'
+        >
+          {/* 背景视觉图 */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            key={ad.id}
-            src={ad.image}
-            alt={ad.title}
+            src={currentAd.image}
+            alt={currentAd.title}
             className={`absolute inset-0 w-full h-full object-cover ${
-              ad.imagePosition || 'object-center'
-            } transition-opacity duration-500 ${
-              idx === activeIndex ? 'opacity-100' : 'opacity-0'
+              currentAd.imagePosition || 'object-center'
             }`}
           />
-        ))}
 
-        {/* cloud.lazzor.com 风格极简深空遮罩，确保左侧文案高对比醒目 */}
-        <div className='absolute inset-0 bg-gradient-to-r from-[#09090b] via-[#09090b]/85 to-[#09090b]/25' />
-        <div className='absolute inset-0 bg-gradient-to-t from-[#09090b] via-transparent to-[#09090b]/35' />
+          {/* cloud.lazzor.com 风格极简深空遮罩，确保左侧文案高对比醒目 */}
+          <div className='absolute inset-0 bg-gradient-to-r from-[#09090b] via-[#09090b]/85 to-[#09090b]/25' />
+          <div className='absolute inset-0 bg-gradient-to-t from-[#09090b] via-transparent to-[#09090b]/35' />
 
-        {/* 左侧核心广告文案 */}
-        <div className='relative z-10 h-full flex flex-col justify-center px-5 sm:px-10 pb-12 sm:pb-14 max-w-xl'>
-          <div className='inline-flex items-center gap-1.5 self-start px-2 py-0.5 rounded bg-white/10 border border-white/15 text-[9px] sm:text-[11px] font-mono tracking-wider text-neutral-200 uppercase mb-2 sm:mb-3'>
-            <span className='w-1.5 h-1.5 rounded-full bg-emerald-400' />
-            <span>{currentAd.eyebrow}</span>
-          </div>
+          {/* 左侧核心广告文案 */}
+          <div className='relative z-10 h-full flex flex-col justify-center px-5 sm:px-10 pb-12 sm:pb-14 max-w-xl'>
+            <div className='inline-flex items-center gap-1.5 self-start px-2 py-0.5 rounded bg-white/10 border border-white/15 text-[9px] sm:text-[11px] font-mono tracking-wider text-neutral-200 uppercase mb-2 sm:mb-3'>
+              <span className='w-1.5 h-1.5 rounded-full bg-emerald-400' />
+              <span>{currentAd.eyebrow}</span>
+            </div>
 
-          <h3 className='text-lg sm:text-3xl font-bold tracking-tight text-white leading-snug'>
-            {currentAd.title}
-          </h3>
+            <h3 className='text-lg sm:text-3xl font-bold tracking-tight text-white leading-snug'>
+              {currentAd.title}
+            </h3>
 
-          <p className='mt-1 sm:mt-2 text-xs sm:text-sm text-neutral-300 line-clamp-2'>
-            {currentAd.subtitle}
-          </p>
+            <p className='mt-1 sm:mt-2 text-xs sm:text-sm text-neutral-300 line-clamp-2'>
+              {currentAd.subtitle}
+            </p>
 
-          {/* 关键卖点标签 */}
-          <div className='hidden sm:flex flex-wrap items-center gap-2 mt-4'>
-            {currentAd.highlights.map((tag) => (
-              <span
-                key={tag}
-                className='px-2.5 py-1 rounded-md bg-white/[0.08] border border-white/10 text-[11px] font-medium text-neutral-100'
-              >
-                {tag}
+            {/* 关键卖点标签 */}
+            <div className='hidden sm:flex flex-wrap items-center gap-2 mt-4'>
+              {currentAd.highlights.map((tag) => (
+                <span
+                  key={tag}
+                  className='px-2.5 py-1 rounded-md bg-white/[0.08] border border-white/10 text-[11px] font-medium text-neutral-100'
+                >
+                  {tag}
+                </span>
+              ))}
+            </div>
+
+            {/* 醒目 CTA 按钮 */}
+            <div className='mt-3 sm:mt-5'>
+              <span className='inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-1.5 sm:py-2 rounded-full bg-white text-black text-[11px] sm:text-xs font-semibold shadow-lg group-hover:bg-neutral-200 transition-colors'>
+                <span>{currentAd.ctaText}</span>
+                <ArrowUpRight className='w-3.5 h-3.5' />
               </span>
-            ))}
+            </div>
           </div>
+        </a>
+      )}
 
-          {/* 醒目 CTA 按钮 */}
-          <div className='mt-3 sm:mt-5'>
-            <span className='inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-1.5 sm:py-2 rounded-full bg-white text-black text-[11px] sm:text-xs font-semibold shadow-lg group-hover:bg-neutral-200 transition-colors'>
-              <span>{currentAd.ctaText}</span>
-              <ArrowUpRight className='w-3.5 h-3.5' />
-            </span>
-          </div>
-        </div>
-      </a>
-
-      {/* 左右轮播控制按钮 */}
-      <button
-        type='button'
-        onClick={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          setActiveIndex(
-            (prev) => (prev - 1 + AI_CENTER_ADS.length) % AI_CENTER_ADS.length
-          );
-        }}
-        className='hidden sm:flex absolute left-2.5 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-black/45 hover:bg-black/75 border border-white/15 items-center justify-center text-white/80 hover:text-white transition-colors'
-        aria-label='上一张广告'
-      >
-        <ChevronLeft className='w-4 h-4' />
-      </button>
-      <button
-        type='button'
-        onClick={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          setActiveIndex((prev) => (prev + 1) % AI_CENTER_ADS.length);
-        }}
-        className='hidden sm:flex absolute right-2.5 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-black/45 hover:bg-black/75 border border-white/15 items-center justify-center text-white/80 hover:text-white transition-colors'
-        aria-label='下一张广告'
-      >
-        <ChevronRight className='w-4 h-4' />
-      </button>
-
-      {/* 底部：片源加载进度条 + 3图指示点 */}
+      {/* 底部：片源加载进度条 */}
       <div className='absolute inset-x-0 bottom-0 z-20 px-4 sm:px-6 py-2.5 sm:py-3 bg-black/65 backdrop-blur-md border-t border-white/10'>
         <div className='flex items-center justify-between gap-3 mb-1.5'>
           <div className='flex items-center gap-2 min-w-0'>
@@ -198,27 +166,6 @@ export default function PlayerAdCarousel({
                 ({streamProgress.completed}/{streamProgress.total})
               </span>
             )}
-          </div>
-
-          {/* 轮播小圆点 */}
-          <div className='flex items-center gap-1.5 flex-shrink-0'>
-            {AI_CENTER_ADS.map((ad, idx) => (
-              <button
-                key={ad.id}
-                type='button'
-                onClick={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setActiveIndex(idx);
-                }}
-                className={`h-1.5 rounded-full transition-all ${
-                  idx === activeIndex
-                    ? 'w-5 bg-white'
-                    : 'w-1.5 bg-white/35 hover:bg-white/60'
-                }`}
-                aria-label={`切换到第 ${idx + 1} 张广告`}
-              />
-            ))}
           </div>
         </div>
 
