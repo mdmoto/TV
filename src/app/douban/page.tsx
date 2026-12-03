@@ -126,6 +126,7 @@ function DoubanPageClient() {
   const hasMoreRef = useRef(true);
   const isLoadingMoreRef = useRef(false);
   const loadingStateRef = useRef(true);
+  const itemsRef = useRef<DoubanItem[]>([]);
   const abortControllerRef = useRef<AbortController | null>(null);
 
   // 数据引擎：tmdb（默认优先）或 douban
@@ -266,23 +267,23 @@ function DoubanPageClient() {
           sortDoubanItems(list, activeFiltersRef.current.sort);
 
         if (isInitial) {
-          setItems(applySorting(fetchedList));
+          const initialList = applySorting(fetchedList);
+          itemsRef.current = initialList;
+          setItems(initialList);
           currentPageRef.current = 0;
           hasMoreRef.current = more;
           setHasMore(more);
         } else {
-          let appendedCount = 0;
-          setItems((prev) => {
-            const existingIds = new Set(prev.map((item) => item.id));
-            const uniqueNew = fetchedList.filter(
-              (item) => !existingIds.has(item.id)
-            );
-            appendedCount = uniqueNew.length;
-            return [...prev, ...applySorting(uniqueNew)];
-          });
+          const existingIds = new Set(itemsRef.current.map((item) => item.id));
+          const uniqueNew = fetchedList.filter(
+            (item) => !existingIds.has(item.id)
+          );
+          const merged = [...itemsRef.current, ...applySorting(uniqueNew)];
+          itemsRef.current = merged;
+          setItems(merged);
           currentPageRef.current = page;
-          // 若当前页返回数据与现有完全重复，停止继续无效翻页
-          const nextHasMore = appendedCount > 0 ? more : false;
+          // 只要接口还有下一页且本页有返回数据，继续允许加载（即使偶发单页重复也允许继续向后翻）
+          const nextHasMore = fetchedList.length > 0 ? more : false;
           hasMoreRef.current = nextHasMore;
           setHasMore(nextHasMore);
         }
@@ -296,9 +297,12 @@ function DoubanPageClient() {
               setItems((current) => {
                 const enriched = applyImdbRatings(current, ratings);
                 // 仅在首屏阶段根据 IMDb 评分自动重排，防止下拉瀑布流后画面跳动
-                return currentPageRef.current === 0
-                  ? applySorting(enriched)
-                  : enriched;
+                const next =
+                  currentPageRef.current === 0
+                    ? applySorting(enriched)
+                    : enriched;
+                itemsRef.current = next;
+                return next;
               });
             },
             signal
@@ -352,6 +356,7 @@ function DoubanPageClient() {
     hasMoreRef.current = true;
     isLoadingMoreRef.current = false;
     loadingStateRef.current = true;
+    itemsRef.current = [];
 
     setItems([]);
     setHasMore(true);

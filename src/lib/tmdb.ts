@@ -224,7 +224,7 @@ export async function getTmdbTrendingWithMeta(
   return {
     list,
     page: Number(data.page || page),
-    totalPages: Number(data.total_pages || 1),
+    totalPages: Math.min(Number(data.total_pages || 1), 500),
   };
 }
 
@@ -342,7 +342,7 @@ export async function discoverTmdbWithMeta(
   return {
     list,
     page: Number(data.page || page),
-    totalPages: Number(data.total_pages || 1),
+    totalPages: Math.min(Number(data.total_pages || 1), 500),
   };
 }
 
