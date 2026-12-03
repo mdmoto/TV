@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server';
 
 import {
-  discoverTmdb,
+  discoverTmdbWithMeta,
   getTmdbDetail,
-  getTmdbTrending,
+  getTmdbTrendingWithMeta,
   hasTmdbCredentials,
   searchTmdbMulti,
   TmdbCredentials,
@@ -46,9 +46,15 @@ export async function GET(request: Request) {
       const mediaType =
         (searchParams.get('mediaType') as 'all' | 'movie' | 'tv') || 'all';
       const page = Number.parseInt(searchParams.get('page') || '1', 10) || 1;
-      const list = await getTmdbTrending(mediaType, page, creds);
+      const result = await getTmdbTrendingWithMeta(mediaType, page, creds);
       return NextResponse.json(
-        { code: 200, configured: true, list },
+        {
+          code: 200,
+          configured: true,
+          list: result.list,
+          page: result.page,
+          totalPages: result.totalPages,
+        },
         {
           headers: {
             'Cache-Control':
@@ -61,7 +67,7 @@ export async function GET(request: Request) {
     if (action === 'discover') {
       const type = searchParams.get('type') === 'tv' ? 'tv' : 'movie';
       const page = Number.parseInt(searchParams.get('page') || '1', 10) || 1;
-      const list = await discoverTmdb(
+      const result = await discoverTmdbWithMeta(
         {
           type,
           page,
@@ -74,7 +80,13 @@ export async function GET(request: Request) {
         creds
       );
       return NextResponse.json(
-        { code: 200, configured: true, list },
+        {
+          code: 200,
+          configured: true,
+          list: result.list,
+          page: result.page,
+          totalPages: result.totalPages,
+        },
         {
           headers: {
             'Cache-Control':

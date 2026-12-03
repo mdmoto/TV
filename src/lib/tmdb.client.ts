@@ -13,6 +13,8 @@ function getTmdbHeaders(): HeadersInit {
 export interface TmdbListResponse {
   configured: boolean;
   list: DoubanItem[];
+  page?: number;
+  totalPages?: number;
 }
 
 export async function fetchTmdbTrendingClient(
@@ -34,6 +36,8 @@ export async function fetchTmdbTrendingClient(
   return {
     configured: Boolean(data.configured),
     list: data.list || [],
+    page: data.page,
+    totalPages: data.totalPages,
   };
 }
 
@@ -71,6 +75,8 @@ export async function fetchTmdbDiscoverClient(
   return {
     configured: Boolean(data.configured),
     list: data.list || [],
+    page: data.page,
+    totalPages: data.totalPages,
   };
 }
 

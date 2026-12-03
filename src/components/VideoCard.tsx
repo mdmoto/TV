@@ -351,35 +351,38 @@ export default function VideoCard({
           </div>
         )}
 
-        {/* IMDb 评分徽章（左上角） */}
-        {imdb_rate && imdb_rate !== '暂无评分' && imdb_rate !== 'N/A' && (
-          <div
-            className='absolute top-2 left-2 z-10 bg-[#f5c518] text-black text-[10px] sm:text-[11px] font-black px-1.5 py-0.5 rounded-md shadow-md flex items-center gap-0.5 transition-transform duration-300 group-hover:scale-105'
-            title={`IMDb 评分: ${imdb_rate}`}
-          >
-            <span>IMDb</span>
-            <span>{imdb_rate}</span>
-          </div>
-        )}
+        {/* 顶部双徽章统一对齐栏 */}
+        <div className='absolute top-1.5 inset-x-1.5 sm:top-2 sm:inset-x-2 z-10 flex items-center justify-between gap-1 pointer-events-none'>
+          {/* 左上角 IMDb 评分 */}
+          {imdb_rate && imdb_rate !== '暂无评分' && imdb_rate !== 'N/A' ? (
+            <span
+              className='inline-flex items-center gap-0.5 h-[18px] sm:h-[22px] px-1.5 sm:px-2 rounded-md bg-[#f5c518]/95 text-black text-[10px] sm:text-[11px] font-extrabold leading-none tracking-tight tabular-nums shadow-sm'
+              title={`IMDb 评分: ${imdb_rate}`}
+            >
+              <span>IMDb</span>
+              <span>{imdb_rate}</span>
+            </span>
+          ) : (
+            <span />
+          )}
 
-        {/* 豆瓣 / TMDB 评分徽章（右上角） */}
-        {config.showRating && rate && rate !== '暂无评分' && (
-          <div
-            className='absolute top-2 right-2 z-10 bg-black/65 backdrop-blur-md border border-white/20 text-white text-[11px] font-semibold px-2 py-0.5 rounded-full flex items-center gap-0.5 shadow-md transition-transform duration-300 group-hover:scale-105'
-            title={`${tmdb_id ? 'TMDB' : '豆瓣'} 评分: ${rate}`}
-          >
-            <span className='text-amber-400'>★</span>
-            <span>{rate}</span>
-          </div>
-        )}
-
-        {actualEpisodes && actualEpisodes > 1 && (
-          <div className='absolute top-2 right-2 z-10 bg-black/70 backdrop-blur-md border border-white/20 text-white text-[11px] font-semibold px-2 py-0.5 rounded-full shadow-md'>
-            {currentEpisode
-              ? `${currentEpisode}/${actualEpisodes}`
-              : `${actualEpisodes}集`}
-          </div>
-        )}
+          {/* 右上角豆瓣 / TMDB 评分或集数 */}
+          {actualEpisodes && actualEpisodes > 1 ? (
+            <span className='inline-flex items-center h-[18px] sm:h-[22px] px-1.5 sm:px-2 rounded-md bg-black/70 backdrop-blur-md border border-white/15 text-white text-[10px] sm:text-[11px] font-semibold leading-none tabular-nums shadow-sm'>
+              {currentEpisode
+                ? `${currentEpisode}/${actualEpisodes}`
+                : `${actualEpisodes}集`}
+            </span>
+          ) : config.showRating && rate && rate !== '暂无评分' ? (
+            <span
+              className='inline-flex items-center gap-0.5 h-[18px] sm:h-[22px] px-1.5 sm:px-2 rounded-md bg-black/70 backdrop-blur-md border border-white/15 text-white text-[10px] sm:text-[11px] font-semibold leading-none tabular-nums shadow-sm'
+              title={`${tmdb_id ? 'TMDB' : '豆瓣'} 评分: ${rate}`}
+            >
+              <span className='text-amber-400'>★</span>
+              <span>{rate}</span>
+            </span>
+          ) : null}
+        </div>
 
         {/* 豆瓣链接（仅当为纯数字豆瓣ID时悬浮显示） */}
         {config.showDoubanLink && isDoubanRawId && (

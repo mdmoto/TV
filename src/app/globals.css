@@ -19,8 +19,8 @@
 
 html,
 body {
-  height: 100%;
-  overflow-x: hidden;
+  min-height: 100%;
+  overflow-x: clip;
   /* 阻止 iOS Safari 拉动回弹 */
   overscroll-behavior: none;
 }

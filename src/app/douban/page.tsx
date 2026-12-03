@@ -115,11 +115,18 @@ function DoubanPageClient() {
   const [items, setItems] = useState<DoubanItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [currentPage, setCurrentPage] = useState(0);
   const [hasMore, setHasMore] = useState(true);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [filterExpanded, setFilterExpanded] = useState(true);
   const loadingRef = useRef<HTMLDivElement>(null);
+
+  // 分页与并发锁引用（彻底避免 Abort 与闭包导致转圈卡死）
+  const requestSeqRef = useRef(0);
+  const currentPageRef = useRef(0);
+  const hasMoreRef = useRef(true);
+  const isLoadingMoreRef = useRef(false);
+  const loadingStateRef = useRef(true);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   // 数据引擎：tmdb（默认优先）或 douban
   const [engine, setEngine] = useState<'tmdb' | 'douban'>('tmdb');
@@ -140,12 +147,14 @@ function DoubanPageClient() {
   const [selectedYear, setSelectedYear] = useState('');
   const [selectedMinRating, setSelectedMinRating] = useState('');
 
-  // 若进入豆瓣特定榜单（Top250、美剧、韩剧、日剧、综艺等），默认切到豆瓣引擎
+  // 路由切换时同步引擎默认选择
   useEffect(() => {
     if (isTop250 || (tag !== '热门' && tag !== '')) {
       setEngine('douban');
+    } else if (tag === '热门' && tmdbAvailable) {
+      setEngine('tmdb');
     }
-  }, [isTop250, tag]);
+  }, [isTop250, tag, tmdbAvailable]);
 
   const handleResetFilters = () => {
     setSelectedSort('U');
@@ -171,13 +180,20 @@ function DoubanPageClient() {
     minRating: selectedMinRating,
   };
 
-  const fetchList = useCallback(
-    async (page: number, isInitial: boolean, signal: AbortSignal) => {
+  const loadPage = useCallback(
+    async (
+      page: number,
+      isInitial: boolean,
+      seq: number,
+      signal: AbortSignal
+    ) => {
       try {
         if (isInitial) {
+          loadingStateRef.current = true;
           setLoading(true);
           setError(null);
         } else {
+          isLoadingMoreRef.current = true;
           setIsLoadingMore(true);
         }
 
@@ -185,8 +201,8 @@ function DoubanPageClient() {
         const regionParam = selectedRegion === '全部' ? '' : selectedRegion;
         let fetchedList: DoubanItem[] = [];
         let more = false;
+        let usedEngine = isTop250 ? 'douban' : engine;
 
-        // 当非 Top250 且用户选择 TMDB 引擎时，走 TMDB Discover 高级筛选
         if (!isTop250 && engine === 'tmdb') {
           const tmdbRes = await fetchTmdbDiscoverClient(
             {
@@ -201,23 +217,21 @@ function DoubanPageClient() {
             signal
           );
 
+          if (seq !== requestSeqRef.current) return;
+
           if (tmdbRes.configured) {
             setTmdbAvailable(true);
             fetchedList = tmdbRes.list;
-            more = fetchedList.length >= 18;
+            const totalPages = tmdbRes.totalPages || 1;
+            more = page + 1 < totalPages && fetchedList.length > 0;
           } else {
-            // 未配置 TMDB Key，自动切换为豆瓣双接口
             setTmdbAvailable(false);
             setEngine('douban');
+            usedEngine = 'douban';
           }
         }
 
-        // 若使用豆瓣引擎或上面未拿到数据且未配置 TMDB
-        if (
-          isTop250 ||
-          engine === 'douban' ||
-          (!tmdbAvailable && fetchedList.length === 0)
-        ) {
+        if (usedEngine === 'douban') {
           const doubanRes = await getDoubanData({
             type,
             tag,
@@ -229,7 +243,10 @@ function DoubanPageClient() {
             year_range: selectedYear,
           });
 
+          if (seq !== requestSeqRef.current) return;
+
           if (doubanRes.code === 200) {
+            const rawCount = doubanRes.list.length;
             fetchedList = doubanRes.list;
             if (selectedMinRating) {
               const minNum = Number.parseFloat(selectedMinRating);
@@ -237,43 +254,73 @@ function DoubanPageClient() {
                 (i) => getDoubanScore(i) >= minNum
               );
             }
-            more = doubanRes.list.length === 25;
+            more = !isTop250 ? rawCount >= 15 : rawCount >= 20;
           } else {
             throw new Error(doubanRes.message || '获取片库数据失败');
           }
         }
+
+        if (seq !== requestSeqRef.current) return;
 
         const applySorting = (list: DoubanItem[]) =>
           sortDoubanItems(list, activeFiltersRef.current.sort);
 
         if (isInitial) {
           setItems(applySorting(fetchedList));
+          currentPageRef.current = 0;
+          hasMoreRef.current = more;
+          setHasMore(more);
         } else {
-          setItems((prev) => applySorting([...prev, ...fetchedList]));
+          let appendedCount = 0;
+          setItems((prev) => {
+            const existingIds = new Set(prev.map((item) => item.id));
+            const uniqueNew = fetchedList.filter(
+              (item) => !existingIds.has(item.id)
+            );
+            appendedCount = uniqueNew.length;
+            return [...prev, ...applySorting(uniqueNew)];
+          });
+          currentPageRef.current = page;
+          // 若当前页返回数据与现有完全重复，停止继续无效翻页
+          const nextHasMore = appendedCount > 0 ? more : false;
+          hasMoreRef.current = nextHasMore;
+          setHasMore(nextHasMore);
         }
-        setHasMore(more);
 
         // 后台非阻塞补充 IMDb 真实评分
         if (fetchedList.length > 0) {
           fetchImdbRatingsClient(
             fetchedList,
             (ratings) => {
-              setItems((current) =>
-                applySorting(applyImdbRatings(current, ratings))
-              );
+              if (seq !== requestSeqRef.current) return;
+              setItems((current) => {
+                const enriched = applyImdbRatings(current, ratings);
+                // 仅在首屏阶段根据 IMDb 评分自动重排，防止下拉瀑布流后画面跳动
+                return currentPageRef.current === 0
+                  ? applySorting(enriched)
+                  : enriched;
+              });
             },
             signal
           );
         }
       } catch (err) {
-        if (!signal.aborted) {
-          setError(err instanceof Error ? err.message : '获取片库数据失败');
+        if (seq === requestSeqRef.current && !signal.aborted) {
+          if (isInitial) {
+            setError(err instanceof Error ? err.message : '获取片库数据失败');
+          } else {
+            // 翻页单次失败时允许用户手动点击重试，不再死锁转圈
+            hasMoreRef.current = true;
+            setHasMore(true);
+          }
         }
       } finally {
-        if (!signal.aborted) {
+        if (seq === requestSeqRef.current) {
           if (isInitial) {
+            loadingStateRef.current = false;
             setLoading(false);
           } else {
+            isLoadingMoreRef.current = false;
             setIsLoadingMore(false);
           }
         }
@@ -284,7 +331,6 @@ function DoubanPageClient() {
       tag,
       isTop250,
       engine,
-      tmdbAvailable,
       selectedSort,
       selectedGenre,
       selectedRegion,
@@ -295,37 +341,84 @@ function DoubanPageClient() {
 
   // 条件变化时重置并请求首页
   useEffect(() => {
+    abortControllerRef.current?.abort();
     const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    requestSeqRef.current += 1;
+    const mySeq = requestSeqRef.current;
+
+    currentPageRef.current = 0;
+    hasMoreRef.current = true;
+    isLoadingMoreRef.current = false;
+    loadingStateRef.current = true;
+
     setItems([]);
-    setCurrentPage(0);
     setHasMore(true);
+    setIsLoadingMore(false);
     setError(null);
-    fetchList(0, true, controller.signal);
-    return () => controller.abort();
-  }, [fetchList]);
 
-  // 滚动加载下一页
-  useEffect(() => {
-    if (currentPage === 0) return;
-    const controller = new AbortController();
-    fetchList(currentPage, false, controller.signal);
-    return () => controller.abort();
-  }, [currentPage, fetchList]);
+    loadPage(0, true, mySeq, controller.signal);
 
-  // IntersectionObserver
+    return () => {
+      controller.abort();
+    };
+  }, [loadPage]);
+
+  const triggerLoadMore = useCallback(() => {
+    if (
+      loadingStateRef.current ||
+      isLoadingMoreRef.current ||
+      !hasMoreRef.current
+    ) {
+      return;
+    }
+    const controller = abortControllerRef.current;
+    if (!controller || controller.signal.aborted) return;
+
+    const nextPage = currentPageRef.current + 1;
+    loadPage(nextPage, false, requestSeqRef.current, controller.signal);
+  }, [loadPage]);
+
+  // 瀑布流触底监听（IntersectionObserver + 滚动兜底双保险）
   useEffect(() => {
-    if (!hasMore || isLoadingMore || loading || !loadingRef.current) return;
+    if (loading || !hasMore) return;
+
+    const sentinel = loadingRef.current;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries[0].isIntersecting && hasMore && !isLoadingMore) {
-          setCurrentPage((prev) => prev + 1);
+        if (entries[0]?.isIntersecting) {
+          triggerLoadMore();
         }
       },
-      { threshold: 0.1 }
+      { rootMargin: '400px 0px', threshold: 0 }
     );
-    observer.observe(loadingRef.current);
-    return () => observer.disconnect();
-  }, [hasMore, isLoadingMore, loading]);
+
+    if (sentinel) {
+      observer.observe(sentinel);
+    }
+
+    let rafId = 0;
+    const onScroll = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        const scrollBottom = window.innerHeight + window.scrollY;
+        const docHeight = document.documentElement.scrollHeight;
+        if (scrollBottom >= docHeight - 500) {
+          triggerLoadMore();
+        }
+      });
+    };
+
+    window.addEventListener('scroll', onScroll, { passive: true });
+
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('scroll', onScroll);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [loading, hasMore, items.length, triggerLoadMore]);
 
   const switchMediaType = (nextType: 'movie' | 'tv') => {
     const params = new URLSearchParams(searchParams.toString());
@@ -624,13 +717,24 @@ function DoubanPageClient() {
               </div>
             )}
 
-            {hasMore && !loading && (
+            {!loading && items.length > 0 && (
               <div ref={loadingRef} className='flex justify-center py-10'>
-                {isLoadingMore && (
+                {isLoadingMore ? (
                   <div className='flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400'>
                     <div className='w-4 h-4 border-2 border-gray-400 border-t-transparent rounded-full animate-spin' />
                     <span>正在加载更多影片...</span>
                   </div>
+                ) : hasMore ? (
+                  <button
+                    onClick={triggerLoadMore}
+                    className='px-5 py-2 rounded-full apple-glass text-xs font-medium text-gray-600 dark:text-gray-300 hover:opacity-80 transition-opacity'
+                  >
+                    加载更多影片
+                  </button>
+                ) : (
+                  <span className='text-xs text-gray-400 dark:text-gray-500'>
+                    已展示全部符合条件的内容
+                  </span>
                 )}
               </div>
             )}

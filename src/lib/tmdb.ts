@@ -182,13 +182,38 @@ export function mapTmdbItem(
   };
 }
 
-export async function getTmdbTrending(
+export interface TmdbListMetaResult {
+  list: DoubanItem[];
+  page: number;
+  totalPages: number;
+}
+
+export async function getTmdbImdbId(
+  mediaType: 'movie' | 'tv',
+  tmdbId: number | string,
+  creds?: TmdbCredentials
+): Promise<string | undefined> {
+  try {
+    const data = await fetchTmdb(
+      `/${mediaType}/${tmdbId}/external_ids`,
+      {},
+      creds
+    );
+    return typeof data?.imdb_id === 'string' && data.imdb_id.startsWith('tt')
+      ? data.imdb_id
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function getTmdbTrendingWithMeta(
   mediaType: 'all' | 'movie' | 'tv' = 'all',
   page = 1,
   creds?: TmdbCredentials
-): Promise<DoubanItem[]> {
+): Promise<TmdbListMetaResult> {
   const data = await fetchTmdb(`/trending/${mediaType}/week`, { page }, creds);
-  return (data.results || [])
+  const list = (data.results || [])
     .filter(
       (item: any) =>
         item.media_type !== 'person' && (item.poster_path || item.backdrop_path)
@@ -196,6 +221,20 @@ export async function getTmdbTrending(
     .map((item: any) =>
       mapTmdbItem(item, mediaType === 'all' ? undefined : mediaType)
     );
+  return {
+    list,
+    page: Number(data.page || page),
+    totalPages: Number(data.total_pages || 1),
+  };
+}
+
+export async function getTmdbTrending(
+  mediaType: 'all' | 'movie' | 'tv' = 'all',
+  page = 1,
+  creds?: TmdbCredentials
+): Promise<DoubanItem[]> {
+  const res = await getTmdbTrendingWithMeta(mediaType, page, creds);
+  return res.list;
 }
 
 export interface TmdbDiscoverParams {
@@ -209,10 +248,10 @@ export interface TmdbDiscoverParams {
   with_original_language?: string;
 }
 
-export async function discoverTmdb(
+export async function discoverTmdbWithMeta(
   params: TmdbDiscoverParams,
   creds?: TmdbCredentials
-): Promise<DoubanItem[]> {
+): Promise<TmdbListMetaResult> {
   const {
     type,
     page = 1,
@@ -228,13 +267,19 @@ export async function discoverTmdb(
     include_adult: 'false',
   };
 
-  // 排序映射
   const isMovie = type === 'movie';
+  const dateKey = isMovie ? 'primary_release_date' : 'first_air_date';
+  const todayStr = new Date().toISOString().slice(0, 10);
+
+  // 排序映射
   if (sort === 'R') {
     queryParams.sort_by = isMovie
       ? 'primary_release_date.desc'
       : 'first_air_date.desc';
     queryParams['vote_count.gte'] = 10;
+    if (!year_range) {
+      queryParams[`${dateKey}.lte`] = todayStr;
+    }
   } else if (sort === 'S_DOUBAN' || sort === 'S_IMDB' || sort === 'S') {
     queryParams.sort_by = 'vote_average.desc';
     queryParams['vote_count.gte'] = 150;
@@ -242,6 +287,11 @@ export async function discoverTmdb(
     queryParams.sort_by = 'vote_count.desc';
   } else {
     queryParams.sort_by = 'popularity.desc';
+    // 近期热门过滤未上映/零评分占位条目
+    queryParams['vote_count.gte'] = 15;
+    if (!year_range) {
+      queryParams[`${dateKey}.lte`] = todayStr;
+    }
   }
 
   // 类型映射
@@ -264,7 +314,6 @@ export async function discoverTmdb(
   // 年代范围映射
   if (year_range) {
     const [startYear, endYear] = year_range.split(',');
-    const dateKey = isMovie ? 'primary_release_date' : 'first_air_date';
     if (startYear) {
       queryParams[`${dateKey}.gte`] = `${startYear}-01-01`;
     }
@@ -286,9 +335,23 @@ export async function discoverTmdb(
   }
 
   const data = await fetchTmdb(`/discover/${type}`, queryParams, creds);
-  return (data.results || [])
+  const list = (data.results || [])
     .filter((item: any) => item.poster_path)
     .map((item: any) => mapTmdbItem(item, type));
+
+  return {
+    list,
+    page: Number(data.page || page),
+    totalPages: Number(data.total_pages || 1),
+  };
+}
+
+export async function discoverTmdb(
+  params: TmdbDiscoverParams,
+  creds?: TmdbCredentials
+): Promise<DoubanItem[]> {
+  const res = await discoverTmdbWithMeta(params, creds);
+  return res.list;
 }
 
 export async function searchTmdbMulti(
