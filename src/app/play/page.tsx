@@ -27,6 +27,7 @@ import { getVideoResolutionFromM3u8, processImageUrl } from '@/lib/utils';
 
 import EpisodeSelector from '@/components/EpisodeSelector';
 import PageLayout from '@/components/PageLayout';
+import PlayerAdCarousel from '@/components/PlayerAdCarousel';
 import VideoCard from '@/components/VideoCard';
 
 // 扩展 HTMLVideoElement 类型以支持 hls 属性
@@ -1713,43 +1714,15 @@ function PlayPageClient() {
 
               <div ref={artRef} className='w-full h-full' />
 
-              {/* 阶段一：正在播放器模块内探源与测速优选（图1样式直接嵌入播放器框内） */}
+              {/* 阶段一：正在播放器模块内探源与测速优选（展示 AI Center 3图轮播广告 + 底部探源进度） */}
               {loading && (
-                <div className='absolute inset-0 z-30 flex items-center justify-center p-4 bg-black/55 backdrop-blur-md'>
-                  <div className='w-full max-w-sm rounded-3xl apple-glass p-6 sm:p-7 text-center shadow-2xl space-y-4'>
-                    <div className='w-10 h-10 mx-auto rounded-full border-2 border-blue-500 border-t-transparent animate-spin' />
-                    <div className='space-y-1'>
-                      <h3 className='text-base sm:text-lg font-semibold text-gray-900 dark:text-white truncate'>
-                        {videoTitle || tmdbDetail?.title || '正在准备影片'}
-                      </h3>
-                      <p className='text-xs sm:text-sm text-gray-600 dark:text-gray-300'>
-                        {loadingMessage}
-                      </p>
-                      {streamProgress && loadingStage === 'searching' && (
-                        <p className='text-[11px] text-blue-500 font-medium'>
-                          并发探源 {streamProgress.completed}/
-                          {streamProgress.total}
-                          {streamProgress.currentSite
-                            ? ` · ${streamProgress.currentSite}`
-                            : ''}
-                        </p>
-                      )}
-                    </div>
-                    <div className='w-full bg-black/10 dark:bg-white/15 rounded-full h-1.5 overflow-hidden'>
-                      <div
-                        className='h-full bg-blue-500 rounded-full transition-all duration-500'
-                        style={{
-                          width:
-                            loadingStage === 'searching' ||
-                            loadingStage === 'fetching'
-                              ? '40%'
-                              : loadingStage === 'preferring'
-                              ? '78%'
-                              : '100%',
-                        }}
-                      />
-                    </div>
-                  </div>
+                <div className='absolute inset-0 z-30'>
+                  <PlayerAdCarousel
+                    videoTitle={videoTitle || tmdbDetail?.title}
+                    loadingStage={loadingStage}
+                    loadingMessage={loadingMessage}
+                    streamProgress={streamProgress}
+                  />
                 </div>
               )}
 
