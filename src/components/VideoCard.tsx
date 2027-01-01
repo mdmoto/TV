@@ -118,6 +118,11 @@ export default function VideoCard({
       : 'tv'
     : '';
 
+  useEffect(() => {
+    setImgError(false);
+    setIsLoading(false);
+  }, [actualPoster]);
+
   // 获取收藏状态
   useEffect(() => {
     if (from === 'douban' || !actualSource || !actualId) return;
@@ -299,7 +304,7 @@ export default function VideoCard({
               isLoading ? 'opacity-100' : 'opacity-0'
             }`}
             referrerPolicy='no-referrer'
-            onLoadingComplete={() => setIsLoading(true)}
+            onLoad={() => setIsLoading(true)}
             onError={() => {
               setIsLoading(true);
               setImgError(true);

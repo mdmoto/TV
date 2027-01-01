@@ -30,7 +30,11 @@ export async function fetchTmdbTrendingClient(
     }
   );
   if (!res.ok) {
-    return { configured: false, list: [] };
+    const errData = await res.json().catch(() => null);
+    if (errData && errData.configured === false) {
+      return { configured: false, list: [] };
+    }
+    throw new Error(errData?.error || `TMDB 请求失败 (${res.status})`);
   }
   const data = await res.json();
   return {
@@ -69,7 +73,11 @@ export async function fetchTmdbDiscoverClient(
     signal,
   });
   if (!res.ok) {
-    return { configured: false, list: [] };
+    const errData = await res.json().catch(() => null);
+    if (errData && errData.configured === false) {
+      return { configured: false, list: [] };
+    }
+    throw new Error(errData?.error || `TMDB 请求失败 (${res.status})`);
   }
   const data = await res.json();
   return {

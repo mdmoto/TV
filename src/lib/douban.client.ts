@@ -37,6 +37,7 @@ export interface DoubanClientParams {
   countries?: string;
   year_range?: string;
   sort?: string;
+  min_rating?: string;
 }
 
 function getCollectionId(type: string, tag: string): string {
@@ -58,7 +59,8 @@ function getCollectionId(type: string, tag: string): string {
  * 浏览器端豆瓣数据获取函数
  */
 export async function fetchDoubanDataClient(
-  params: DoubanClientParams
+  params: DoubanClientParams,
+  signal?: AbortSignal
 ): Promise<DoubanResult> {
   const {
     type,
@@ -69,6 +71,7 @@ export async function fetchDoubanDataClient(
     countries,
     year_range,
     sort = 'U',
+    min_rating,
   } = params;
 
   // 验证参数
@@ -86,18 +89,25 @@ export async function fetchDoubanDataClient(
 
   // 处理 top250 特殊情况
   if (tag === 'top250') {
-    return handleTop250Client(pageStart);
+    return handleTop250Client(pageStart, signal);
   }
 
   const hasCustomFilter = Boolean(
-    genres || countries || year_range || (sort && sort !== 'U')
+    genres || countries || year_range || min_rating || (sort && sort !== 'U')
   );
 
   if (hasCustomFilter) {
     const tagParam = type === 'tv' ? '电视剧' : '电影';
+    const effectiveSort =
+      sort === 'S_IMDB' || sort === 'IMDB' || sort === 'S_DOUBAN' ? 'S' : sort;
+    const minRatingNum = min_rating ? Number.parseFloat(min_rating) : NaN;
+    const rangeParam =
+      Number.isFinite(minRatingNum) && minRatingNum > 0
+        ? `${minRatingNum},10`
+        : '0,10';
     const queryParams = new URLSearchParams({
-      sort: sort || 'U',
-      range: '0,10',
+      sort: effectiveSort || 'U',
+      range: rangeParam,
       tags: tagParam,
       start: pageStart.toString(),
       limit: pageSize.toString(),
@@ -109,11 +119,15 @@ export async function fetchDoubanDataClient(
     const target = `https://movie.douban.com/j/new_search_subjects?${queryParams.toString()}`;
 
     try {
-      const response = await fetchWithTimeout(target, {
-        headers: {
-          Referer: 'https://movie.douban.com/tag/',
+      const response = await fetchWithTimeout(
+        target,
+        {
+          headers: {
+            Referer: 'https://movie.douban.com/tag/',
+          },
         },
-      });
+        signal
+      );
 
       if (!response.ok) {
         throw new Error(`HTTP error! Status: ${response.status}`);
@@ -141,11 +155,15 @@ export async function fetchDoubanDataClient(
   const target = `https://m.douban.com/rexxar/api/v2/subject_collection/${collectionId}/items?start=${pageStart}&count=${pageSize}`;
 
   try {
-    const response = await fetchWithTimeout(target, {
-      headers: {
-        Referer: 'https://m.douban.com/movie/',
+    const response = await fetchWithTimeout(
+      target,
+      {
+        headers: {
+          Referer: 'https://m.douban.com/movie/',
+        },
       },
-    });
+      signal
+    );
 
     if (!response.ok) {
       throw new Error(`HTTP error! Status: ${response.status}`);
@@ -193,19 +211,26 @@ export async function fetchDoubanDataClient(
 /**
  * 处理豆瓣 Top250 数据获取
  */
-async function handleTop250Client(pageStart: number): Promise<DoubanResult> {
+async function handleTop250Client(
+  pageStart: number,
+  signal?: AbortSignal
+): Promise<DoubanResult> {
   const target = `https://movie.douban.com/top250?start=${pageStart}&filter=`;
 
   try {
-    const response = await fetchWithTimeout(target, {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
-        Referer: 'https://movie.douban.com/',
-        Accept:
-          'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
+    const response = await fetchWithTimeout(
+      target,
+      {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
+          Referer: 'https://movie.douban.com/',
+          Accept:
+            'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
+        },
       },
-    });
+      signal
+    );
 
     if (!response.ok) {
       throw new Error(`HTTP error! Status: ${response.status}`);
@@ -252,10 +277,20 @@ async function handleTop250Client(pageStart: number): Promise<DoubanResult> {
  */
 async function fetchWithTimeout(
   url: string,
-  options: RequestInit = {}
+  options: RequestInit = {},
+  externalSignal?: AbortSignal
 ): Promise<Response> {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 10000); // 10秒超时
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      clearTimeout(timeoutId);
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
 
   // 检查是否使用代理
   const proxyUrl = getDoubanProxyUrl();
@@ -275,11 +310,10 @@ async function fetchWithTimeout(
 
   try {
     const response = await fetch(finalUrl, fetchOptions);
-    clearTimeout(timeoutId);
     return response;
-  } catch (error) {
+  } finally {
     clearTimeout(timeoutId);
-    throw error;
+    externalSignal?.removeEventListener('abort', onExternalAbort);
   }
 }
 
@@ -304,11 +338,12 @@ export function shouldUseDoubanClient(): boolean {
  * 统一的豆瓣数据获取函数，根据代理设置选择使用服务端 API 或客户端代理获取
  */
 export async function getDoubanData(
-  params: DoubanClientParams
+  params: DoubanClientParams,
+  signal?: AbortSignal
 ): Promise<DoubanResult> {
   if (shouldUseDoubanClient()) {
     // 使用客户端代理获取（当设置了代理 URL 时）
-    return fetchDoubanDataClient(params);
+    return fetchDoubanDataClient(params, signal);
   } else {
     // 使用服务端 API（当没有设置代理 URL 时）
     const {
@@ -320,6 +355,7 @@ export async function getDoubanData(
       countries,
       year_range,
       sort,
+      min_rating,
     } = params;
 
     const queryParams = new URLSearchParams({
@@ -333,11 +369,14 @@ export async function getDoubanData(
     if (countries) queryParams.set('countries', countries);
     if (year_range) queryParams.set('year_range', year_range);
     if (sort) queryParams.set('sort', sort);
+    if (min_rating) queryParams.set('min_rating', min_rating);
 
-    const response = await fetch(`/api/douban?${queryParams.toString()}`);
+    const response = await fetch(`/api/douban?${queryParams.toString()}`, {
+      signal,
+    });
 
     if (!response.ok) {
-      throw new Error('获取豆瓣数据失败');
+      throw new Error(`获取豆瓣数据失败 (${response.status})`);
     }
 
     return response.json();

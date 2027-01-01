@@ -100,7 +100,7 @@ export default function TopNav({ activePath }: TopNavProps) {
           {/* 左侧品牌名 */}
           <Link
             href='/'
-            className={`text-lg sm:text-xl font-bold tracking-tight select-none transition-colors ${
+            className={`inline-flex items-center gap-2 text-lg sm:text-xl font-bold tracking-tight select-none transition-colors ${
               scrolled
                 ? 'text-gray-900 dark:text-white'
                 : currentPath === '/'
@@ -108,7 +108,15 @@ export default function TopNav({ activePath }: TopNavProps) {
                 : 'text-gray-900 dark:text-white'
             }`}
           >
-            {siteName}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src='/icon.svg'
+              alt={siteName}
+              width={26}
+              height={26}
+              className='w-6 h-6 sm:w-[26px] sm:h-[26px] rounded-md shadow-sm flex-shrink-0'
+            />
+            <span>{siteName}</span>
           </Link>
 
           {/* 中央 Apple 胶囊导航（桌面端） */}

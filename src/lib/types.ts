@@ -104,6 +104,7 @@ export interface DoubanResult {
   code: number;
   message: string;
   list: DoubanItem[];
+  hasMore?: boolean;
 }
 
 // TMDB 详情与演职员数据结构

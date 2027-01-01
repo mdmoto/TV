@@ -115,6 +115,7 @@ function DoubanPageClient() {
   const [items, setItems] = useState<DoubanItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(true);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [filterExpanded, setFilterExpanded] = useState(true);
@@ -126,36 +127,38 @@ function DoubanPageClient() {
   const hasMoreRef = useRef(true);
   const isLoadingMoreRef = useRef(false);
   const loadingStateRef = useRef(true);
+  const emptyStreakRef = useRef(0);
   const itemsRef = useRef<DoubanItem[]>([]);
   const abortControllerRef = useRef<AbortController | null>(null);
-
-  // 数据引擎：tmdb（默认优先）或 douban
-  const [engine, setEngine] = useState<'tmdb' | 'douban'>('tmdb');
-  const [tmdbAvailable, setTmdbAvailable] = useState<boolean>(true);
 
   const type = (searchParams.get('type') === 'tv' ? 'tv' : 'movie') as
     | 'movie'
     | 'tv';
   const tag = searchParams.get('tag') || '热门';
+  const urlSort = searchParams.get('sort') || 'U';
   const isTop250 = tag === 'top250';
 
-  // 精细筛选状态
-  const [selectedSort, setSelectedSort] = useState(
-    searchParams.get('sort') || 'U'
+  // 数据引擎：tmdb（默认优先）或 douban；由路由与用户偏好直接派生，避免 effect 竞态双请求
+  const [preferredEngine, setPreferredEngine] = useState<'tmdb' | 'douban'>(
+    'tmdb'
   );
+  const [tmdbAvailable, setTmdbAvailable] = useState<boolean>(true);
+  const activeEngine: 'tmdb' | 'douban' =
+    isTop250 || (tag !== '热门' && tag !== '') || !tmdbAvailable
+      ? 'douban'
+      : preferredEngine;
+
+  // 精细筛选状态
+  const [selectedSort, setSelectedSort] = useState(urlSort);
   const [selectedGenre, setSelectedGenre] = useState('全部');
   const [selectedRegion, setSelectedRegion] = useState('全部');
   const [selectedYear, setSelectedYear] = useState('');
   const [selectedMinRating, setSelectedMinRating] = useState('');
 
-  // 路由切换时同步引擎默认选择
+  // 当路由中的 sort 参数变化时同步排序选项（例如从首页点击“IMDb 高分榜”）
   useEffect(() => {
-    if (isTop250 || (tag !== '热门' && tag !== '')) {
-      setEngine('douban');
-    } else if (tag === '热门' && tmdbAvailable) {
-      setEngine('tmdb');
-    }
-  }, [isTop250, tag, tmdbAvailable]);
+    setSelectedSort(urlSort);
+  }, [urlSort]);
 
   const handleResetFilters = () => {
     setSelectedSort('U');
@@ -188,23 +191,25 @@ function DoubanPageClient() {
       seq: number,
       signal: AbortSignal
     ) => {
+      let switchedEngine = false;
       try {
         if (isInitial) {
           loadingStateRef.current = true;
           setLoading(true);
           setError(null);
+          setLoadMoreError(null);
         } else {
           isLoadingMoreRef.current = true;
           setIsLoadingMore(true);
+          setLoadMoreError(null);
         }
 
         const genresParam = selectedGenre === '全部' ? '' : selectedGenre;
         const regionParam = selectedRegion === '全部' ? '' : selectedRegion;
         let fetchedList: DoubanItem[] = [];
         let more = false;
-        let usedEngine = isTop250 ? 'douban' : engine;
 
-        if (!isTop250 && engine === 'tmdb') {
+        if (activeEngine === 'tmdb') {
           const tmdbRes = await fetchTmdbDiscoverClient(
             {
               type,
@@ -220,29 +225,35 @@ function DoubanPageClient() {
 
           if (seq !== requestSeqRef.current) return;
 
-          if (tmdbRes.configured) {
-            setTmdbAvailable(true);
-            fetchedList = tmdbRes.list;
-            const totalPages = tmdbRes.totalPages || 1;
-            more = page + 1 < totalPages && fetchedList.length > 0;
-          } else {
-            setTmdbAvailable(false);
-            setEngine('douban');
-            usedEngine = 'douban';
+          if (!tmdbRes.configured) {
+            if (isInitial) {
+              // 仅首屏确认未配置 TMDB 密钥时平滑切换到豆瓣引擎，交由 effect 自动发起首屏豆瓣请求
+              switchedEngine = true;
+              setTmdbAvailable(false);
+              return;
+            }
+            throw new Error('TMDB 服务暂不可用，请点击重试');
           }
-        }
 
-        if (usedEngine === 'douban') {
-          const doubanRes = await getDoubanData({
-            type,
-            tag,
-            pageSize: 25,
-            pageStart: page * 25,
-            sort: selectedSort,
-            genres: genresParam,
-            countries: regionParam,
-            year_range: selectedYear,
-          });
+          setTmdbAvailable(true);
+          fetchedList = tmdbRes.list;
+          const totalPages = tmdbRes.totalPages || 1;
+          more = page + 1 < totalPages;
+        } else {
+          const doubanRes = await getDoubanData(
+            {
+              type,
+              tag,
+              pageSize: 25,
+              pageStart: page * 25,
+              sort: selectedSort,
+              genres: genresParam,
+              countries: regionParam,
+              year_range: selectedYear,
+              min_rating: selectedMinRating,
+            },
+            signal
+          );
 
           if (seq !== requestSeqRef.current) return;
 
@@ -251,11 +262,18 @@ function DoubanPageClient() {
             fetchedList = doubanRes.list;
             if (selectedMinRating) {
               const minNum = Number.parseFloat(selectedMinRating);
-              fetchedList = fetchedList.filter(
-                (i) => getDoubanScore(i) >= minNum
-              );
+              if (Number.isFinite(minNum) && minNum > 0) {
+                fetchedList = fetchedList.filter(
+                  (i) => getDoubanScore(i) >= minNum
+                );
+              }
             }
-            more = !isTop250 ? rawCount >= 15 : rawCount >= 20;
+            more =
+              typeof doubanRes.hasMore === 'boolean'
+                ? doubanRes.hasMore
+                : isTop250
+                ? page * 25 + 25 < 250 && rawCount > 0
+                : rawCount >= 10;
           } else {
             throw new Error(doubanRes.message || '获取片库数据失败');
           }
@@ -267,10 +285,17 @@ function DoubanPageClient() {
           sortDoubanItems(list, activeFiltersRef.current.sort);
 
         if (isInitial) {
-          const initialList = applySorting(fetchedList);
+          const seen = new Set<string>();
+          const uniqueInitial = fetchedList.filter((item) => {
+            if (seen.has(item.id)) return false;
+            seen.add(item.id);
+            return true;
+          });
+          const initialList = applySorting(uniqueInitial);
           itemsRef.current = initialList;
           setItems(initialList);
           currentPageRef.current = 0;
+          emptyStreakRef.current = initialList.length === 0 ? 1 : 0;
           hasMoreRef.current = more;
           setHasMore(more);
         } else {
@@ -278,48 +303,53 @@ function DoubanPageClient() {
           const uniqueNew = fetchedList.filter(
             (item) => !existingIds.has(item.id)
           );
-          const merged = [...itemsRef.current, ...applySorting(uniqueNew)];
-          itemsRef.current = merged;
-          setItems(merged);
+          if (uniqueNew.length > 0) {
+            emptyStreakRef.current = 0;
+            const merged = [...itemsRef.current, ...applySorting(uniqueNew)];
+            itemsRef.current = merged;
+            setItems(merged);
+          } else {
+            emptyStreakRef.current += 1;
+          }
           currentPageRef.current = page;
-          // 只要接口还有下一页且本页有返回数据，继续允许加载（即使偶发单页重复也允许继续向后翻）
-          const nextHasMore = fetchedList.length > 0 ? more : false;
+          // 允许跳过偶发空页或重复页，连续 3 页无新增条目时自动停止，避免无限请求
+          const nextHasMore = more && emptyStreakRef.current < 3;
           hasMoreRef.current = nextHasMore;
           setHasMore(nextHasMore);
         }
 
-        // 后台非阻塞补充 IMDb 真实评分
+        // 后台非阻塞补充 IMDb 真实评分（同步更新 itemsRef，彻底避免与翻页并发写竞态）
         if (fetchedList.length > 0) {
           fetchImdbRatingsClient(
             fetchedList,
             (ratings) => {
               if (seq !== requestSeqRef.current) return;
-              setItems((current) => {
-                const enriched = applyImdbRatings(current, ratings);
-                // 仅在首屏阶段根据 IMDb 评分自动重排，防止下拉瀑布流后画面跳动
-                const next =
-                  currentPageRef.current === 0
-                    ? applySorting(enriched)
-                    : enriched;
-                itemsRef.current = next;
-                return next;
-              });
+              const enriched = applyImdbRatings(itemsRef.current, ratings);
+              // 仅在首屏阶段根据 IMDb 评分自动重排，防止下拉瀑布流后画面跳动
+              const next =
+                currentPageRef.current === 0
+                  ? applySorting(enriched)
+                  : enriched;
+              itemsRef.current = next;
+              setItems(next);
             },
             signal
           );
         }
       } catch (err) {
         if (seq === requestSeqRef.current && !signal.aborted) {
+          const msg = err instanceof Error ? err.message : '获取片库数据失败';
           if (isInitial) {
-            setError(err instanceof Error ? err.message : '获取片库数据失败');
+            setError(msg);
           } else {
-            // 翻页单次失败时允许用户手动点击重试，不再死锁转圈
+            // 翻页单次失败时保留已加载列表并展示清晰重试按钮，不破坏现有瀑布流
+            setLoadMoreError(msg);
             hasMoreRef.current = true;
             setHasMore(true);
           }
         }
       } finally {
-        if (seq === requestSeqRef.current) {
+        if (seq === requestSeqRef.current && !switchedEngine) {
           if (isInitial) {
             loadingStateRef.current = false;
             setLoading(false);
@@ -334,7 +364,7 @@ function DoubanPageClient() {
       type,
       tag,
       isTop250,
-      engine,
+      activeEngine,
       selectedSort,
       selectedGenre,
       selectedRegion,
@@ -356,12 +386,14 @@ function DoubanPageClient() {
     hasMoreRef.current = true;
     isLoadingMoreRef.current = false;
     loadingStateRef.current = true;
+    emptyStreakRef.current = 0;
     itemsRef.current = [];
 
     setItems([]);
     setHasMore(true);
     setIsLoadingMore(false);
     setError(null);
+    setLoadMoreError(null);
 
     loadPage(0, true, mySeq, controller.signal);
 
@@ -385,9 +417,25 @@ function DoubanPageClient() {
     loadPage(nextPage, false, requestSeqRef.current, controller.signal);
   }, [loadPage]);
 
-  // 瀑布流触底监听（IntersectionObserver + 滚动兜底双保险）
+  // 瀑布流触底监听（IntersectionObserver + 滚动/视口兜底 + 加载后自动补满视口）
   useEffect(() => {
-    if (loading || !hasMore) return;
+    if (loading || isLoadingMore || !hasMore || loadMoreError) return;
+
+    const checkShouldLoadMore = () => {
+      const sentinel = loadingRef.current;
+      if (sentinel) {
+        const rect = sentinel.getBoundingClientRect();
+        if (rect.top <= window.innerHeight + 500) {
+          triggerLoadMore();
+          return;
+        }
+      }
+      const scrollBottom = window.innerHeight + window.scrollY;
+      const docHeight = document.documentElement.scrollHeight;
+      if (scrollBottom >= docHeight - 500) {
+        triggerLoadMore();
+      }
+    };
 
     const sentinel = loadingRef.current;
     const observer = new IntersectionObserver(
@@ -396,7 +444,7 @@ function DoubanPageClient() {
           triggerLoadMore();
         }
       },
-      { rootMargin: '400px 0px', threshold: 0 }
+      { rootMargin: '500px 0px', threshold: 0 }
     );
 
     if (sentinel) {
@@ -404,26 +452,35 @@ function DoubanPageClient() {
     }
 
     let rafId = 0;
-    const onScroll = () => {
+    const onScrollOrResize = () => {
       if (rafId) return;
       rafId = window.requestAnimationFrame(() => {
         rafId = 0;
-        const scrollBottom = window.innerHeight + window.scrollY;
-        const docHeight = document.documentElement.scrollHeight;
-        if (scrollBottom >= docHeight - 500) {
-          triggerLoadMore();
-        }
+        checkShouldLoadMore();
       });
     };
 
-    window.addEventListener('scroll', onScroll, { passive: true });
+    // 页面刚完成一次渲染/翻页时主动检测一次：大屏未铺满或本页被筛选过滤导致哨兵仍在视口内时自动续页
+    const initialCheckRaf = window.requestAnimationFrame(checkShouldLoadMore);
+
+    window.addEventListener('scroll', onScrollOrResize, { passive: true });
+    window.addEventListener('resize', onScrollOrResize, { passive: true });
 
     return () => {
       observer.disconnect();
-      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('scroll', onScrollOrResize);
+      window.removeEventListener('resize', onScrollOrResize);
+      window.cancelAnimationFrame(initialCheckRaf);
       if (rafId) window.cancelAnimationFrame(rafId);
     };
-  }, [loading, hasMore, items.length, triggerLoadMore]);
+  }, [
+    loading,
+    isLoadingMore,
+    hasMore,
+    loadMoreError,
+    items.length,
+    triggerLoadMore,
+  ]);
 
   const switchMediaType = (nextType: 'movie' | 'tv') => {
     const params = new URLSearchParams(searchParams.toString());
@@ -485,9 +542,18 @@ function DoubanPageClient() {
               {tmdbAvailable && (
                 <div className='inline-flex p-1 rounded-full apple-glass'>
                   <button
-                    onClick={() => setEngine('tmdb')}
+                    onClick={() => {
+                      setPreferredEngine('tmdb');
+                      if (tag !== '热门') {
+                        const params = new URLSearchParams(
+                          searchParams.toString()
+                        );
+                        params.set('tag', '热门');
+                        router.push(`/douban?${params.toString()}`);
+                      }
+                    }}
                     className={`flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-medium transition-all ${
-                      engine === 'tmdb'
+                      activeEngine === 'tmdb'
                         ? 'bg-blue-600 text-white shadow-sm'
                         : 'text-gray-600 dark:text-gray-300'
                     }`}
@@ -496,9 +562,9 @@ function DoubanPageClient() {
                     <span>TMDB 全球库</span>
                   </button>
                   <button
-                    onClick={() => setEngine('douban')}
+                    onClick={() => setPreferredEngine('douban')}
                     className={`flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-medium transition-all ${
-                      engine === 'douban'
+                      activeEngine === 'douban'
                         ? 'bg-emerald-600 text-white shadow-sm'
                         : 'text-gray-600 dark:text-gray-300'
                     }`}
@@ -521,7 +587,7 @@ function DoubanPageClient() {
         </div>
 
         {/* 豆瓣专属快捷频道 */}
-        {!isTop250 && engine === 'douban' && (
+        {!isTop250 && activeEngine === 'douban' && (
           <div className='mb-4 flex flex-wrap items-center gap-2'>
             <span className='text-xs text-gray-500 dark:text-gray-400 mr-1'>
               豆瓣专题:
@@ -698,8 +764,8 @@ function DoubanPageClient() {
             <div className='grid grid-cols-3 sm:grid-cols-[repeat(auto-fill,_minmax(10.5rem,_1fr))] gap-4 sm:gap-6'>
               {loading
                 ? skeletonData.map((idx) => <DoubanCardSkeleton key={idx} />)
-                : items.map((item, idx) => (
-                    <div key={`${item.id}-${idx}`} className='w-full'>
+                : items.map((item) => (
+                    <div key={item.id} className='w-full'>
                       <VideoCard
                         from='douban'
                         title={item.title}
@@ -716,19 +782,29 @@ function DoubanPageClient() {
                   ))}
             </div>
 
-            {!loading && items.length === 0 && (
+            {!loading && items.length === 0 && !hasMore && (
               <div className='text-center py-20 text-sm text-gray-500 dark:text-gray-400'>
                 没有找到符合当前筛选条件的影片，尝试放宽年代或评分条件
               </div>
             )}
 
-            {!loading && items.length > 0 && (
+            {!loading && (items.length > 0 || hasMore) && (
               <div ref={loadingRef} className='flex justify-center py-10'>
                 {isLoadingMore ? (
                   <div className='flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400'>
                     <div className='w-4 h-4 border-2 border-gray-400 border-t-transparent rounded-full animate-spin' />
                     <span>正在加载更多影片...</span>
                   </div>
+                ) : loadMoreError ? (
+                  <button
+                    onClick={() => {
+                      setLoadMoreError(null);
+                      triggerLoadMore();
+                    }}
+                    className='px-5 py-2 rounded-full apple-glass text-xs font-medium text-amber-600 dark:text-amber-400 hover:opacity-80 transition-opacity'
+                  >
+                    加载更多失败，点击重试
+                  </button>
                 ) : hasMore ? (
                   <button
                     onClick={triggerLoadMore}

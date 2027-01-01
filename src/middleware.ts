@@ -119,11 +119,15 @@ function shouldSkipAuth(pathname: string): boolean {
   const skipPaths = [
     '/_next',
     '/favicon.ico',
+    '/icon.svg',
+    '/apple-touch-icon.png',
     '/robots.txt',
     '/manifest.json',
     '/icons/',
     '/logo.png',
     '/screenshot.png',
+    '/sw.js',
+    '/workbox-',
   ];
 
   return skipPaths.some((path) => pathname.startsWith(path));
@@ -132,6 +136,6 @@ function shouldSkipAuth(pathname: string): boolean {
 // 配置middleware匹配规则
 export const config = {
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|login|api/login|api/register|api/logout|api/cron|api/server-config).*)',
+    '/((?!_next/static|_next/image|favicon.ico|icon.svg|apple-touch-icon.png|login|api/login|api/register|api/logout|api/cron|api/server-config).*)',
   ],
 };
